@@ -75,7 +75,15 @@ final class GameSession {
         return state;
     }
 
-    synchronized Map<String, Object> replay(long number) {
+    private void verifyMatch(String matchId) {
+        if (matchId == null || matchId.isBlank()) throw new IllegalArgumentException("matchId");
+        if (!match.matchId().equals(matchId)) {
+            throw new TableConflict("MATCH_CHANGED", "Матч изменился. Выберите ход заново.");
+        }
+    }
+
+    synchronized Map<String, Object> replay(String matchId, long number) {
+        verifyMatch(matchId);
         SavedHand saved = savedHand(number);
         ReplayResult replay = HandReplayer.replay(saved.hand().history());
         return Map.of("matchId", match.matchId(), "handId", saved.hand().history().header().meta().handId(),
@@ -135,9 +143,7 @@ final class GameSession {
         String matchId = required(fields, "matchId");
         String handId = required(fields, "handId");
         long expected = Long.parseLong(required(fields, "version"));
-        if (!match.matchId().equals(matchId)) {
-            throw new TableConflict("MATCH_CHANGED", "Матч изменился. Выберите ход заново.");
-        }
+        verifyMatch(matchId);
         if (expected != version) {
             throw new TableConflict("STALE_VERSION", "Стол изменился. Выберите ход заново.");
         }
@@ -187,8 +193,9 @@ final class GameSession {
             throw new IllegalArgumentException("Такого шага нет.");
         }
         HandSnapshot snapshot = replay.steps().get(index).snapshot();
-        if (!snapshot.decisionPoint() || snapshot.actingSeat().orElse(-1) != 0) {
-            throw new IllegalStateException("Продолжить можно только с точки вашего решения.");
+        if (!snapshot.decisionPoint() || snapshot.actingSeat().orElse(-1) != 0
+                || snapshot.holeCards().stream().anyMatch(cards -> cards.size() != 2)) {
+            throw new TableConflict("RESUME_UNAVAILABLE", "Продолжить можно только с точки вашего решения.");
         }
         Deck remaining = saved.originalDeck();
         for (int count = 0; count < 4 + snapshot.board().size(); count++) {
@@ -206,7 +213,7 @@ final class GameSession {
     private SavedHand savedHand(long number) {
         SavedHand saved = savedHands.get(number);
         if (saved == null) {
-            throw new IllegalStateException("Раздача больше не доступна. Обновите список.");
+            throw new TableConflict("HAND_UNAVAILABLE", "Раздача больше не доступна. Обновите список.");
         }
         return saved;
     }

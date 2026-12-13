@@ -110,7 +110,7 @@ public final class PokerBabyWeb implements AutoCloseable {
         GameSession session = session(exchange, path.equals("/api/state"));
         if (path.equals("/api/replay")) {
             Map<String, String> query = form(java.util.Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
-            json(exchange, 200, session.replay(Long.parseLong(query.getOrDefault("hand", ""))));
+            json(exchange, 200, session.replay(query.get("matchId"), Long.parseLong(query.getOrDefault("hand", ""))));
         } else {
             json(exchange, 200, reading ? session.state() : session.command(path.substring(5), fields));
         }

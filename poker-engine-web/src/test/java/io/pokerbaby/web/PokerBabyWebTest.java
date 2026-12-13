@@ -97,11 +97,17 @@ class PokerBabyWebTest {
         String ids = target(get("/api/state")) + "&";
         assertEquals(200, post("/api/action", ids + "version=0&type=FOLD").statusCode());
         assertEquals(200, post("/api/next", ids + "version=1").statusCode());
-        HttpResponse<String> replay = get("/api/replay?hand=1");
+        String query = "/api/replay?" + ids.substring(0, ids.indexOf('&')) + "&hand=";
+        assertEquals(409, get("/api/replay?matchId=other&hand=1").statusCode());
+        HttpResponse<String> replay = get(query + "1");
+        assertEquals(ids, target(replay) + "&");
         assertEquals(200, replay.statusCode());
         assertTrue(replay.body().contains("\"canResume\":true"));
         assertFalse(replay.body().contains("\"cards\":[\"4d\",\"Th\"]"));
         assertEquals(409, post("/api/resume", ids + "version=2&hand=1&step=0").statusCode());
+        var wrong = post("/api/resume", ids.replace("handId=", "handId=x") + "version=2&hand=1&step=4");
+        assertEquals(409, wrong.statusCode());
+        assertTrue(wrong.body().contains("HAND_CHANGED"));
         HttpResponse<String> resumed = post("/api/resume", ids + "version=2&hand=1&step=4");
         assertEquals(200, resumed.statusCode());
         assertTrue(resumed.body().contains("\"handNumber\":1"));
@@ -110,7 +116,7 @@ class PokerBabyWebTest {
         assertEquals(405, get("/api/resume").statusCode());
         assertEquals(405, post("/api/replay?hand=1", "").statusCode());
         assertEquals(400, get("/api/replay?hand=x").statusCode());
-        assertEquals(409, get("/api/replay?hand=999").statusCode());
+        assertEquals(409, get(query + "999").statusCode());
     }
 
     @Test
