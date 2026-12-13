@@ -1,0 +1,15 @@
+revision	run	suite_start_utc	class	display_name	test_seconds	result
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:26.618Z	io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion	5.241	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:31.939Z	io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger	0.743	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:32.685Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle	0.111	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:32.685Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle	0.468	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:32.685Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals	0.99	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:34.259Z	io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories	0.018	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	1	2026-12-13T19:31:34.279Z	io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds	0.508	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:06.142Z	io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion	6.049	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:12.255Z	io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger	0.75	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:13.008Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle	0.11	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:13.008Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle	0.58	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:13.008Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals	1.028	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:14.731Z	io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories	0.023	PASS
+bcbb7353b7c6f84ede3ee0b7c03378fddc69ac70	2	2026-12-13T19:32:14.757Z	io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds	0.526	PASS

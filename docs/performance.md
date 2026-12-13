@@ -143,6 +143,12 @@ Golden-корпус содержит 10 000 исходных раздач и з�
 
 Ручной workflow `Paired build measurements` запускает `python ci/build_pairs.py`
 на Ubuntu и Windows. Нужны полная история Git, Bash, tar и JDK 21.
+Локальный запуск без сети использует переменную `PAIR_BASH` для полного
+пути к Bash, `PAIR_OFFLINE_DISTS` для пути к подготовленному каталогу
+`wrapper/dists` и `GRADLE_RO_DEP_CACHE` для общего кеша зависимостей
+только для чтения. В этом режиме обе версии получают копию дистрибутива
+и одинаковый параметр `--offline`. Сводки создаются в `build/pairs`.
+Перед повторным экспериментом сохраните эту папку под другим именем.
 Версии b6179d2 и 2344842 получают отдельные каталоги Gradle. После подготовки
 каждой версии выполняются пять полных пар в чистых каталогах с отключённым
 кешем результатов и пять пар с прогретым кешем. Версии чередуются внутри пар.
@@ -172,4 +178,5 @@ Golden-корпус содержит 10 000 исходных раздач и з�
 ./gradlew :poker-engine-core:benchmarkEvaluator :poker-engine-core:benchmarkHands
 ./gradlew :poker-engine-core:jmh --args='EvaluatorJmh -rf json -rff build/evaluator.json'
 ./gradlew :poker-engine-core:jmh --args='HistoryBenchmark -prof gc -rf json -rff build/history.json'
+./gradlew :poker-engine-core:jmh --args='ChipUpdatesJmh -prof gc -rf json -rff build/chips.json'
 ```
