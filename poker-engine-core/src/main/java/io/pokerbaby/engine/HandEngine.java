@@ -36,7 +36,7 @@ public final class HandEngine {
             next.holeCards.get(buttonSeat).add(next.draw());
         }
         for (int seat = 0; seat < 2; seat++) {
-            next.events.add(new HandEvent.DealHole(seat, next.holeCards.get(seat)));
+            next.events = next.events.append(new HandEvent.DealHole(seat, next.holeCards.get(seat)));
         }
         next.advance();
         return next.state();
@@ -105,7 +105,7 @@ public final class HandEngine {
         LegalActions legal = legalActions(state);
         BettingRules.validate(action, legal);
         Transition next = new Transition(state);
-        next.events.add(new HandEvent.ActionTaken(seat, action));
+        next.events = next.events.append(new HandEvent.ActionTaken(seat, action));
         next.actedSeats |= 1 << seat;
         switch (action.type()) {
             case FOLD -> next.finish(OptionalInt.of(1 - seat), List.of());
@@ -134,7 +134,7 @@ public final class HandEngine {
     // Mutable work is local to one invocation and never escapes. Only state() publishes it.
     private static final class Transition {
         private final HandHistory.Header header;
-        private final List<HandEvent> events;
+        private EventLog events;
         private final List<Card> board;
         private final List<List<Card>> holeCards;
         private int actedSeats;
@@ -150,7 +150,7 @@ public final class HandEngine {
 
         private Transition(HandHistory history, Deck deck) {
             this.header = history.header();
-            this.events = new ArrayList<>(history.events());
+            this.events = history.log();
             this.board = new ArrayList<>(5);
             this.holeCards = List.of(new ArrayList<>(2), new ArrayList<>(2));
             this.deck = deck;
@@ -164,7 +164,7 @@ public final class HandEngine {
 
         private Transition(HandState state) {
             this.header = state.history().header();
-            this.events = new ArrayList<>(state.history().events());
+            this.events = state.history().log();
             this.board = new ArrayList<>(state.board());
             this.holeCards = state.holeCards();
             this.actedSeats = BettingRules.actedMask(state.actedSeats());
@@ -180,7 +180,7 @@ public final class HandEngine {
         private void postBlind(int seat, long requested) {
             long amount = Math.min(requested, stacks.get(seat));
             commit(seat, amount);
-            events.add(new HandEvent.PostBlind(seat, amount));
+            events = events.append(new HandEvent.PostBlind(seat, amount));
         }
 
         private void commit(int seat, long amount) {
@@ -224,7 +224,7 @@ public final class HandEngine {
                 dealt.add(draw());
             }
             board.addAll(dealt);
-            events.add(new HandEvent.DealBoard(street, dealt));
+            events = events.append(new HandEvent.DealBoard(street, dealt));
             streetBets = SeatChips.of(0, 0);
             lastRaiseIncrement = header.config().bigBlind();
             actedSeats = 0;
@@ -239,7 +239,7 @@ public final class HandEngine {
                 streetBets = streetBets.with(seat, Math.subtractExact(streetBets.get(seat), amount));
                 contributions = contributions.with(seat, Math.subtractExact(contributions.get(seat), amount));
                 returnedChips = returnedChips.with(seat, Math.addExact(returnedChips.get(seat), amount));
-                events.add(new HandEvent.ReturnUncalled(seat, amount));
+                events = events.append(new HandEvent.ReturnUncalled(seat, amount));
             }
         }
 
@@ -250,7 +250,7 @@ public final class HandEngine {
                 available.addAll(board);
                 HandRank rank = HandEvaluator.evaluate(available);
                 ranks.add(rank);
-                events.add(new HandEvent.Showdown(seat, holeCards.get(seat), rank.category()));
+                events = events.append(new HandEvent.Showdown(seat, holeCards.get(seat), rank.category()));
             }
             int comparison = ranks.get(0).compareTo(ranks.get(1));
             finish(comparison == 0 ? OptionalInt.empty() : OptionalInt.of(comparison > 0 ? 0 : 1), ranks);
@@ -263,7 +263,7 @@ public final class HandEngine {
                 long payout = payouts.get(seat);
                 if (payout > 0) {
                     stacks = stacks.with(seat, Math.addExact(stacks.get(seat), payout));
-                    events.add(new HandEvent.Payout(seat, payout));
+                    events = events.append(new HandEvent.Payout(seat, payout));
                 }
             }
             result = Optional.of(new HandResult(header, winner, contributions, returnedChips, payouts, stacks, ranks));

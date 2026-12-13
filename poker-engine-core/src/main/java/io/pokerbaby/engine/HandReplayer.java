@@ -25,15 +25,17 @@ public final class HandReplayer {
         List<ReplayStep> steps = new ArrayList<>();
         List<Decision> decisions = new ArrayList<>();
         steps.add(new ReplayStep(0, Optional.empty(), cursor.snapshot()));
-        for (int index = 0; index < history.events().size(); index++) {
-            HandEvent event = history.events().get(index);
+        var iterator = history.events().iterator();
+        HandEvent following = iterator.hasNext() ? iterator.next() : null;
+        for (int index = 0; following != null; index++) {
+            HandEvent event = following;
+            following = iterator.hasNext() ? iterator.next() : null;
             try {
                 if (event instanceof HandEvent.ActionTaken taken && cursor.phase == Phase.DECISION) {
                     decisions.add(new Decision(steps.get(steps.size() - 1).snapshot(), taken));
                 }
                 cursor.apply(event);
-                cursor.events.add(event);
-                HandEvent following = index + 1 < history.events().size() ? history.events().get(index + 1) : null;
+                cursor.events = cursor.events.append(event);
                 cursor.skipUnknown(following);
                 steps.add(new ReplayStep(index + 1, Optional.of(event), cursor.snapshot()));
             } catch (IllegalArgumentException | IllegalActionException | IllegalStateException exception) {
@@ -52,7 +54,7 @@ public final class HandReplayer {
 
     private static final class Cursor {
         private final HandHistory.Header header;
-        private final List<HandEvent> events = new ArrayList<>();
+        private EventLog events = EventLog.EMPTY;
         private final List<Card> board = new ArrayList<>();
         private final List<List<Card>> holes = new ArrayList<>(List.of(List.of(), List.of()));
         private final List<Optional<HandRank>> ranks = new ArrayList<>(List.of(Optional.empty(), Optional.empty()));

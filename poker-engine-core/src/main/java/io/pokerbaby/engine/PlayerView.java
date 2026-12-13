@@ -108,6 +108,7 @@ public record PlayerView(int seat, Street street, List<Card> board, List<Card> h
      * @return opponent's cards only if a showdown event has revealed them
      */
     public Optional<List<Card>> opponentCards() {
+        if (!history.log().revealed(1 - seat)) return Optional.empty();
         return history.events().stream()
                 .filter(event -> event instanceof HandEvent.Showdown showdown && showdown.seat() != seat)
                 .map(event -> ((HandEvent.Showdown) event).cards())
