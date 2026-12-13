@@ -17,7 +17,7 @@ Golden-файл сохраняется неизменным на весь цик
 [исходные замеры](docs/performance.md).
 Задача 7 разделяет проверки: `build` запускает быстрые тесты, `slowTest` — тяжёлые.
 Оба набора проверены локально; новые jobs CI проверяются после отправки ветки.
-Следующая задача оптимизации — Deck и Card (пункт 4).
+Для цикла оптимизации предусмотрена отдельная проверка покрытия строк ядра на уровне 98 %.
 
 ## Игра в браузере
 
@@ -81,6 +81,13 @@ Linux / macOS:
 
 # Тяжёлые проверки всех модулей
 .\gradlew.bat slowTest
+
+# Проверка покрытия ядра для оптимизаций
+.\gradlew.bat :poker-engine-core:optimizationCoverage
+
+# Повтор планового режима в PowerShell
+.\gradlew.bat slowTest --no-build-cache --rerun-tasks --no-daemon --stacktrace | Out-File -Encoding utf8 build/slow.log
+python ci/verify_slow.py --forced --log build/slow.log
 
 # Проверка доступных Java toolchains
 .\gradlew.bat -q javaToolchains
@@ -261,12 +268,12 @@ $OutputEncoding = [Console]::OutputEncoding
 
 ## Отчёты и CI
 
-- Тесты: `<модуль>/build/reports/tests/test/index.html`.
+- Быстрые и тяжёлые тесты — `<модуль>/build/reports/tests/{test,slowTest}/index.html` и XML в `<модуль>/build/test-results/{test,slowTest}/`.
 - Покрытие: `<модуль>/build/reports/jacoco/test/html/index.html` и XML рядом с каталогом `html`.
 - Javadoc: `<модуль>/build/docs/javadoc/index.html`.
 - Конфигурация GitHub Actions выполняет сборку на Windows и Linux с Java 21 при push, pull request и ручном запуске. Отчёты сохраняются как артефакты; результаты доступны во вкладке Actions репозитория.
 
-Отчёты появляются для задач, у которых есть соответствующие исходники и данные выполнения. Задачи `benchmarkEvaluator` и `benchmarkHands` запускаются вручную и не входят в обязательные проверки каждого коммита. Плановые замеры в CI, миллион раздач и замер со случайными ботами относятся к этапу 8.
+Отчёты появляются для задач, у которых есть соответствующие исходники и данные выполнения. Задачи `benchmarkEvaluator` и `benchmarkHands` запускаются вручную и не входят в обязательные проверки каждого коммита. Плановый CI проверяет корректность. Для сравнения времени сборки предусмотрен ручной workflow `Paired build measurements`.
 
 ## Документы
 

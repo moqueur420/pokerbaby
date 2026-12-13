@@ -70,7 +70,27 @@
 HTML-отчёты локально находятся в `build/reports/tests/test/` и
 `build/reports/tests/slowTest/` соответствующего модуля.
 
-## Проверка перед PR
+## Контроль состава и свежести
+
+Для расписания и ручного запуска с включённым `force_slow` применяются
+`--no-build-cache --rerun-tasks`. Скачанные зависимости остаются в кеше.
+В Ubuntu проверку из корня проекта можно повторить в Bash с JDK 21.
+
+```bash
+set -eo pipefail
+./gradlew slowTest --no-build-cache --rerun-tasks --no-daemon --stacktrace | tee slow.log
+python3 ci/verify_slow.py --forced
+python3 ci/test_verify_slow.py
+```
+
+Сверяются все строки `ci/slow-tests.tsv`, независимое обнаружение JUnit в
+`poker-engine-core/build/slow-discovered.tsv` и XML в
+`poker-engine-core/build/test-results/slowTest/`. При изменении состава
+обновите TSV в том же PR. Артефакт `slow-reports-ubuntu` включает журнал и
+отчёты даже при ошибке. Проверка `:poker-engine-core:optimizationCoverage`
+отдельно требует 98 % строк. В обычной сборке сохраняется порог 90 %.
+
+## Историческая проверка перед PR разделения тестов
 
 - `build` прошёл; покрытие строк ядра по быстрым тестам — 1 041 из 1 042, 99,90 %.
 - `slowTest` прошёл и выполнил в точности все семь помеченных тестов.

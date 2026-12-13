@@ -35,6 +35,18 @@ dependencies {
     testImplementation(libs.junit.platform.launcher)
 }
 
+dependencies {
+    "benchmarkImplementation"("org.openjdk.jmh:jmh-core:1.37")
+    "benchmarkAnnotationProcessor"("org.openjdk.jmh:jmh-generator-annprocess:1.37")
+}
+
+tasks.register<JavaExec>("jmh") {
+    group = "verification"
+    classpath = benchmark.runtimeClasspath
+    mainClass.set("org.openjdk.jmh.Main")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
 val inventory = tasks.register<JavaExec>("discoverSlowTests") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("io.pokerbaby.engine.SlowInventory")
