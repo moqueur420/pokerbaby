@@ -303,6 +303,19 @@ class GameSessionTest {
         assertEquals(3, session.replayComputations());
     }
 
+    @Test
+    void failedAutomaticActionCannotPublishAnUnversionedPlayerMove() {
+        var faulty = new GameSession(new Random(42), new Random(7) {
+            private static final long serialVersionUID = 1L;
+            @Override public double nextDouble() { throw new IllegalStateException("test failure"); }
+        });
+        var before = faulty.state();
+        var replay = faulty.replay((String) before.get("matchId"), 1);
+        assertThrows(IllegalStateException.class, () -> send(faulty, "action", Map.of("type", "CALL")));
+        assertEquals(before, faulty.state());
+        assertSame(replay, faulty.replay((String) before.get("matchId"), 1));
+    }
+
     private void playPassively() {
         while (!Boolean.TRUE.equals(session.state().get("complete"))) {
             Map<?, ?> legal = (Map<?, ?>) session.state().get("legal");

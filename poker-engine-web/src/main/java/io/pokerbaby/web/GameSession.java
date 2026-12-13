@@ -46,6 +46,7 @@ final class GameSession {
         this.decks = decks;
         this.bot = bot;
         reset();
+        remember();
     }
 
     synchronized Map<String, Object> state() {
@@ -178,7 +179,7 @@ final class GameSession {
                 if (!hand.isComplete() || match.isOver()) {
                     throw new TableConflict("STATE_CONFLICT", "Следующая раздача пока недоступна.");
                 }
-                startHand();
+                startHand(match);
             }
             case "action" -> {
                 if (hand.isComplete()) {
@@ -196,8 +197,7 @@ final class GameSession {
                     case "RAISE" -> Action.raiseTo(amount(fields));
                     default -> throw new IllegalArgumentException("Неизвестное действие.");
                 };
-                hand = HandEngine.apply(hand, 0, action);
-                playBot();
+                finishTurn(matchAtStart, originalDeck, HandEngine.apply(hand, 0, action));
             }
             case "resume" -> resume(fields, handId);
             default -> throw new IllegalArgumentException("Неизвестная команда.");
@@ -247,28 +247,26 @@ final class GameSession {
     }
 
     private void reset() {
+        startHand(MatchState.start(UUID.randomUUID().toString(), List.of("human", "bot"),
+                GameConfig.DEFAULT, SeatChips.of(10_000, 10_000), 0));
         savedHands.clear();
-        match = MatchState.start(UUID.randomUUID().toString(), List.of("human", "bot"),
-                GameConfig.DEFAULT, SeatChips.of(10_000, 10_000), 0);
-        startHand();
     }
 
-    private void startHand() {
-        handNumber = match.handNumber();
-        matchAtStart = match;
-        originalDeck = Deck.shuffled(decks);
-        hand = match.nextHand(originalDeck);
-        playBot();
-        remember();
+    private void startHand(MatchState start) {
+        Deck deck = Deck.shuffled(decks);
+        finishTurn(start, deck, start.nextHand(deck));
     }
 
-    private void playBot() {
-        while (!hand.isComplete() && hand.actingSeat().orElseThrow() == 1) {
-            hand = HandEngine.apply(hand, 1, chooseBotAction(hand.viewFor(1), bot));
+    private void finishTurn(MatchState start, Deck deck, HandState next) {
+        while (!next.isComplete() && next.actingSeat().orElseThrow() == 1) {
+            next = HandEngine.apply(next, 1, chooseBotAction(next.viewFor(1), bot));
         }
-        if (hand.isComplete()) {
-            match = match.afterHand(hand.result().orElseThrow());
-        }
+        // Publish only after every automatic action and settlement succeeded.
+        match = next.isComplete() ? start.afterHand(next.result().orElseThrow()) : start;
+        handNumber = start.handNumber();
+        matchAtStart = start;
+        originalDeck = deck;
+        hand = next;
     }
 
     // A deliberately modest opponent. Its only game information is its own view.
