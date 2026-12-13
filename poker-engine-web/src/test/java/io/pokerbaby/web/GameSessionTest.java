@@ -237,8 +237,13 @@ class GameSessionTest {
         assertEquals(2, session.replayComputations());
         assertEquals(7, ((List<?>) folded.get("events")).size());
         assertEquals(8, ((List<?>) folded.get("steps")).size());
-        assertFalse(Json.encode(folded).contains("4d"));
-        assertFalse(Json.encode(folded).contains("Th"));
+        for (Object item : (List<?>) folded.get("steps")) {
+            var step = (Map<?, ?>) item;
+            var view = (Map<?, ?>) step.get("state");
+            assertEquals(List.of(), view.get("opponentCards"));
+            assertEquals(step.get("number").equals(4), step.get("canResume"));
+        }
+        assertEquals(Map.of("type", "deal_hidden", "seat", 1), ((List<?>) folded.get("events")).get(3));
         command("resume", Map.of("hand", "1", "step", "4"));
         var restored = session.replay(matchId, 1);
         assertEquals(3, session.replayComputations());
@@ -281,6 +286,21 @@ class GameSessionTest {
         int after = Json.encode(compact).getBytes(StandardCharsets.UTF_8).length;
         assertTrue(after < before);
         System.out.printf("Replay bytes (256 actions): %d -> %d%n", before, after);
+    }
+
+    @Test
+    void changingTheArchivedHandReplacesTheOnlyCacheEntry() {
+        var state = session.state();
+        var matchId = (String) state.get("matchId");
+        command("action", Map.of("type", "FOLD"));
+        command("next", Map.of());
+        var first = session.replay(matchId, 1);
+        var second = session.replay(matchId, 2);
+        assertSame(second, session.replay(matchId, 2));
+        var again = session.replay(matchId, 1);
+        assertEquals(first, again);
+        assertNotSame(first, again);
+        assertEquals(3, session.replayComputations());
     }
 
     private void playPassively() {

@@ -22,9 +22,12 @@ class HandEvaluatorTest {
         for (long invalid : new long[]{0, 15, 255, (1L << 52) | 31, Long.MIN_VALUE | 31}) {
             assertThrows(IllegalArgumentException.class, () -> HandEvaluator.strength(invalid));
         }
+        int[] keys = {4_539_182, 7_270_109, 2_026_953, 2_026_952};
+        int index = 0;
         for (String text : List.of("As 2d 3h 4c 5s", "Ac Ad Ah Kc Kd Kh 2s", "Ac Ad Kc Qd 9h", "As Ah Kd Qc 8h")) {
             var input = cards(text);
             var result = HandEvaluator.evaluate(input);
+            assertEquals(keys[index++], result.comparisonKey());
             assertEquals(result.comparisonKey(), HandEvaluator.strength(HandValues.mask(input, 5, 7)));
             var copy = new HandRank(result.category(), result.cards().reversed(), result.comparisonKey());
             assertEquals(result, copy);

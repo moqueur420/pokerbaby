@@ -255,6 +255,8 @@ class HandReplayerTest {
         HandSnapshot forged = new HandSnapshot(first.history(), first.street(), first.board(), first.holeCards(), first.stacks(),
                 first.streetBets(), first.contributions(), first.actingSeat(), 101, first.actedSeats(), true, first.payouts(), first.ranks());
         assertThrows(IllegalArgumentException.class, () -> HandEngine.resume(forged, live.deck()));
+        assertThrows(IllegalArgumentException.class, () -> HandEngine.resumeFromDeck(forged, Deck.shuffled(42)));
+        assertThrows(IllegalArgumentException.class, () -> HandEngine.resumeFromDeck(first.forPlayer(0), Deck.shuffled(42)));
         assertThrows(NullPointerException.class, () -> HandEngine.resume(null, live.deck()));
         assertThrows(NullPointerException.class, () -> HandEngine.resume(first, null));
 
@@ -305,6 +307,22 @@ class HandReplayerTest {
         rejectsReplacement(fold, 5, new HandEvent.ReturnUncalled(1, 51));
         var truncated = new HandHistory(fold.header(), fold.events().subList(0, 6));
         assertEquals(7, assertThrows(ReplayException.class, () -> HandReplayer.replay(truncated)).eventNumber());
+    }
+
+    @Test
+    void seededAllInReturnsTheExcessBeforeTheFlop() {
+        var preflop = start(42, 10000, 4000, 0);
+        var call = HandEngine.apply(preflop, 0, Action.raiseTo(10000));
+        var end = HandEngine.apply(call, 1, Action.call());
+        assertEquals(new HandEvent.ReturnUncalled(0, 6000), end.history().events().get(6));
+        assertEquals(TestCards.cards("8h 3c Td 6c Ts"), end.board());
+        assertEquals(TestCards.cards("4d Th"), end.holeCards().get(1));
+        assertEquals(SeatChips.of(6000, 8000), end.stacks());
+        assertEquals(0, end.pot());
+        var replay = HandReplayer.replay(end.history());
+        assertTrue(replay.outcomeVerified());
+        assertEquals(8000, replay.steps().get(7).snapshot().pot());
+        assertEquals(end.stacks(), replay.lastSnapshot().stacks());
     }
 
     private static HandState start(long seed, long stack0, long stack1, int button) {

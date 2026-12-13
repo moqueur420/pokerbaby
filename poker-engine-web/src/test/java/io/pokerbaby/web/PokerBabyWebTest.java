@@ -258,6 +258,26 @@ class PokerBabyWebTest {
         assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
     }
 
+    @Test
+    void exactReplayVersionsAcrossTwoTabs() throws Exception {
+        String ids = target(get("/api/state")) + "&";
+        assertEquals(200, post("/api/action", ids + "version=0&type=FOLD").statusCode());
+        assertEquals(200, post("/api/resume", ids + "version=1&hand=1&step=4").statusCode());
+        var tabA = get("/api/state");
+        assertTrue(tabA.body().contains("\"version\":2"));
+        assertEquals(200, post("/api/action", ids + "version=2&type=FOLD").statusCode());
+        String query = "/api/replay?hand=1&matchId=" + id(tabA, "matchId");
+        var replay = get(query);
+        assertTrue(replay.body().contains("\"version\":3"));
+        String resume = target(replay) + "&version=3&hand=1&step=4";
+        var restored = post("/api/resume", resume);
+        assertEquals(200, restored.statusCode());
+        assertTrue(restored.body().contains("\"version\":4"));
+        assertTrue(restored.body().contains("\"pot\":150"));
+        assertError(post("/api/resume", resume), 409, "STALE_VERSION");
+        assertEquals(restored.body(), get("/api/state").body());
+    }
+
     private URI uri(String path) {
         return URI.create("http://127.0.0.1:" + app.port() + path);
     }
