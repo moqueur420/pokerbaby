@@ -1,7 +1,7 @@
 """Run both historical snapshots on the same runner, using Bash on both OSes."""
+import hashlib
 import json
 import os
-import hashlib
 from pathlib import Path
 import platform
 import shutil
@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 VERSIONS = ("b6179d2d87cefdbe50ad63e2d85c5d61da1db544", "2344842258df45d3119add80297cff3e0146bf30")
 OUTPUT = Path("build/pairs").resolve()
 BASH = os.environ.get("PAIR_BASH", "bash")
+LOCAL_DISTS = os.environ.get("PAIR_OFFLINE_DISTS")
 GOLDEN_SHA = "341e51fff3cc6555381fdbd220a8f04f9ac86d81914ea9ca3b61db4e743649a9"
 
 
@@ -32,6 +33,8 @@ def run(version, mode, label, home):
         command = "./gradlew build --no-daemon --stacktrace"
         if mode == "cold":
             command += " --no-build-cache"
+        if LOCAL_DISTS:
+            command += " --offline"
         with (directory / "gradle.log").open("wb") as log:
             started_at = time.time()
             start = time.perf_counter()
@@ -44,7 +47,12 @@ def run(version, mode, label, home):
         for report in Path(temp).glob("*/build/test-results/test/TEST-*.xml"):
             durations[report.name] = float(ET.parse(report).getroot().attrib["time"])
             shutil.copyfile(report, directory / report.name)
-        row = dict(version=version, mode=mode, pair=label, seconds=elapsed,
+        statuses = {}
+        for line in (directory / "gradle.log").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("> Task :"):
+                name, _, outcome = line.removeprefix("> Task ").partition(" ")
+                statuses[name] = outcome or "EXECUTED"
+        row = dict(version=version, mode=mode, pair=label, seconds=elapsed, tasks=statuses,
                    status=result.returncode, junit=durations, start_unix=started_at, end_unix=finished_at)
         (directory / "timing.json").write_text(json.dumps(row), encoding="utf-8")
         print(mode, label, version[:7], elapsed, result.returncode, flush=True)
@@ -56,6 +64,7 @@ def main():
     metadata = {k: os.getenv(k) for k in ("ImageOS", "ImageVersion", "JAVA_HOME", "GITHUB_RUN_ID")}
     metadata["cpu"] = platform.processor() if os.name == "nt" else subprocess.check_output(["lscpu"], text=True)
     metadata["bash"] = BASH
+    metadata["offline"] = bool(LOCAL_DISTS)
     metadata["wrapper"] = {v: subprocess.check_output(
         ["git", "show", f"{v}:gradle/wrapper/gradle-wrapper.properties"], text=True) for v in VERSIONS}
     metadata["jdk"] = subprocess.run(["java", "-version"], text=True, capture_output=True).stderr
@@ -63,6 +72,8 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         homes = {v: Path(temp) / v[:7] for v in VERSIONS}
         for v in VERSIONS:
+            if LOCAL_DISTS:
+                shutil.copytree(LOCAL_DISTS, homes[v] / "wrapper/dists")
             if run(v, "warm", "prepare", homes[v])["status"]:
                 raise RuntimeError("Gradle preparation failed")
         for mode in ("cold", "warm"):
