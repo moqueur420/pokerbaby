@@ -18,6 +18,7 @@ import org.openjdk.jmh.annotations.*;
 @OutputTimeUnit(TimeUnit.SECONDS)
 public class EvaluatorJmh {
     private final List<List<Card>> corpus = new ArrayList<>();
+    private final long[] masks = new long[4096];
     private int index;
 
     @Setup
@@ -25,7 +26,13 @@ public class EvaluatorJmh {
         var random = new Random(20261113);
         for (int i = 0; i < 4096; i++) {
             corpus.add(List.copyOf(Deck.shuffled(random).cards().subList(0, 7)));
+            for (Card card : corpus.get(i)) masks[i] |= 1L << (4 * card.rank().ordinal() + card.suit().ordinal());
         }
+    }
+
+    @Benchmark
+    public int strength() {
+        return HandEvaluator.strength(masks[index++ & 4095]);
     }
 
     @Benchmark

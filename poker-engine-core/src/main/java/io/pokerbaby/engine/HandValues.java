@@ -1,6 +1,5 @@
 package io.pokerbaby.engine;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -111,15 +110,16 @@ final class HandValues {
         }
         // A list is used throughout the public API. Suit order breaks ties only
         // when choosing a physical representative, never when comparing strength.
-        List<Card> selected = new ArrayList<>(5);
-        for (int shift = 16; shift >= 0; shift -= 4) {
-            int rank = (score >>> shift) & 15;
-            long candidates = mask & (15L << ((rank - 2) * 4));
-            long chosen = Long.lowestOneBit(candidates);
-            selected.add(Cards.fromBit(chosen));
-            mask &= ~chosen;
-        }
-        return List.copyOf(selected);
+        long a = select(mask, score >>> 16);
+        long b = select(mask ^= a, score >>> 12);
+        long c = select(mask ^= b, score >>> 8);
+        long d = select(mask ^= c, score >>> 4);
+        long e = select(mask ^ d, score);
+        return List.of(Cards.fromBit(a), Cards.fromBit(b), Cards.fromBit(c), Cards.fromBit(d), Cards.fromBit(e));
+    }
+
+    private static long select(long mask, int digit) {
+        return Long.lowestOneBit(mask & (15L << (((digit & 15) - 2) * 4)));
     }
 
     private static long flushRanks(long mask) {
