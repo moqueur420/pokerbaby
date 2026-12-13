@@ -21,6 +21,15 @@ tasks.register<JavaExec>("benchmarkEvaluator") {
     jvmArgs("-Xms512m", "-Xmx512m", "-XX:ActiveProcessorCount=1", "-XX:+UseSerialGC")
 }
 
+tasks.register<JavaExec>("benchmarkValues") {
+    group = "verification"
+    description = "Measures chip updates and seeded shuffle without the full-hand scenarios"
+    classpath = benchmark.runtimeClasspath
+    mainClass.set("io.pokerbaby.benchmark.ValueBenchmark")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    jvmArgs("-Xms512m", "-Xmx512m", "-XX:ActiveProcessorCount=1", "-XX:+UseSerialGC")
+}
+
 tasks.register<JavaExec>("benchmarkHands") {
     group = "verification"
     description = "Measures complete hands with history and player views outside tests and coverage"
