@@ -6,12 +6,17 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      force_slow:
+        description: Repeat the scheduled slow-test checks
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || 'push' }}
   cancel-in-progress: true
 
 jobs:
@@ -73,7 +78,21 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run slow tests
-        run: ./gradlew slowTest --no-daemon --stacktrace
+        shell: bash
+        env:
+          FORCE_SLOW: ${{ github.event_name == 'schedule' || inputs.force_slow }}
+        run: |
+          set -o pipefail
+          rm -f poker-engine-core/build/test-results/slowTest/TEST-*.xml poker-engine-core/build/slow-discovered.tsv
+          if [[ "$FORCE_SLOW" == true ]]; then
+            ./gradlew slowTest --no-build-cache --rerun-tasks --no-daemon --stacktrace 2>&1 | tee slow.log
+          else
+            ./gradlew slowTest --no-daemon --stacktrace 2>&1 | tee slow.log
+          fi
+
+      - name: Verify slow tests against JUnit discovery and XML
+        if: always()
+        run: python3 ci/verify_slow.py ${{ (github.event_name == 'schedule' || inputs.force_slow) && '--forced' || '' }}
 
       - name: Upload slow test reports
         if: always()
@@ -83,4 +102,6 @@ jobs:
           path: |
             **/build/reports/tests/slowTest/
             **/build/test-results/slowTest/
+            poker-engine-core/build/slow-discovered.tsv
+            slow.log
           if-no-files-found: ignore

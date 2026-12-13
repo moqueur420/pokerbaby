@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.util.HexFormat
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.compile.JavaCompile
@@ -22,6 +24,16 @@ val junitBom = libs.junit.bom
 val junitJupiter = libs.junit.jupiter
 val junitLauncher = libs.junit.platform.launcher
 val jacocoVersion = libs.versions.jacoco.get()
+
+val verifyGolden = tasks.register("verifyGolden") {
+    val corpus = layout.projectDirectory.file("poker-engine-core/src/test/resources/golden/hands-v1.txt")
+    doLast {
+        val hash = MessageDigest.getInstance("SHA-256").digest(corpus.asFile.readBytes())
+        check(HexFormat.of().formatHex(hash) == "341e51fff3cc6555381fdbd220a8f04f9ac86d81914ea9ca3b61db4e743649a9") {
+            "Unexpected hands-v1.txt checksum"
+        }
+    }
+}
 
 subprojects {
     apply(plugin = "java")
@@ -57,6 +69,7 @@ subprojects {
     }
 
     tasks.withType<Test>().configureEach {
+        dependsOn(verifyGolden)
         useJUnitPlatform()
         testLogging {
             events("passed", "skipped", "failed")
