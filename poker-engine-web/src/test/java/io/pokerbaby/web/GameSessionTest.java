@@ -50,7 +50,7 @@ class GameSessionTest {
         assertEquals(before, session.state());
         command("action", Map.of("type", "CALL"));
         Map<String, Object> after = session.state();
-        assertThrows(IllegalStateException.class, () -> session.command("action", Map.of("type", "CALL", "version", "0")));
+        assertThrows(IllegalStateException.class, () -> send(session, "action", Map.of("type", "CALL", "version", "0")));
         assertEquals(after, session.state());
     }
 
@@ -159,7 +159,7 @@ class GameSessionTest {
         assertThrows(IllegalArgumentException.class, () -> command("resume", Map.of("hand", "x", "step", "4")));
         assertEquals(before, session.state());
         command("action", Map.of("type", "FOLD"));
-        assertThrows(IllegalStateException.class, () -> session.command("resume", Map.of("version", "0", "hand", "1", "step", "4")));
+        assertThrows(IllegalStateException.class, () -> send(session, "resume", Map.of("version", "0", "hand", "1", "step", "4")));
     }
 
     @Test
@@ -173,14 +173,14 @@ class GameSessionTest {
             while (!Boolean.TRUE.equals(longSession.state().get("complete"))) {
                 Map<String, Object> state = longSession.state();
                 Map<?, ?> legal = (Map<?, ?>) state.get("legal");
-                longSession.command("action", Map.of("version", state.get("version").toString(),
+                send(longSession, "action", Map.of("version", state.get("version").toString(),
                         "type", Boolean.TRUE.equals(legal.get("check")) ? "CHECK" : "CALL"));
             }
-            longSession.command("next", Map.of("version", longSession.state().get("version").toString()));
+            send(longSession, "next", Map.of("version", longSession.state().get("version").toString()));
         }
         assertEquals(20, ((List<?>) longSession.state().get("hands")).size());
         assertThrows(IllegalStateException.class, () -> longSession.replay(1));
-        longSession.command("new", Map.of("version", longSession.state().get("version").toString()));
+        send(longSession, "new", Map.of("version", longSession.state().get("version").toString()));
         assertEquals(1, ((List<?>) longSession.state().get("hands")).size());
         assertThrows(IllegalStateException.class, () -> longSession.replay(26));
     }
@@ -201,8 +201,15 @@ class GameSessionTest {
     }
 
     private Map<String, Object> command(String command, Map<String, String> fields) {
+        return send(session, command, fields);
+    }
+
+    private static Map<String, Object> send(GameSession session, String command, Map<String, String> fields) {
         var input = new java.util.HashMap<>(fields);
-        input.put("version", session.state().get("version").toString());
+        var target = command.equals("resume") ? session.replay(Long.parseLong(fields.get("hand"))) : session.state();
+        for (String key : List.of("matchId", "handId", "version")) {
+            input.putIfAbsent(key, target.get(key).toString());
+        }
         return session.command(command, input);
     }
 

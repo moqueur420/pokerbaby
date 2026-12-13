@@ -65,10 +65,14 @@ public final class PokerBabyWeb implements AutoCloseable {
                 } else {
                     asset(exchange, path);
                 }
-            } catch (IllegalArgumentException | IllegalActionException exception) {
-                json(exchange, 400, Map.of("error", "Недопустимое действие или размер ставки."));
+            } catch (TableConflict conflict) {
+                json(exchange, 409, Map.of("code", conflict.code, "error", conflict.getMessage()));
+            } catch (IllegalActionException exception) {
+                json(exchange, 400, Map.of("code", "INVALID_ACTION", "error", "Недопустимый ход или размер ставки."));
+            } catch (IllegalArgumentException exception) {
+                json(exchange, 400, Map.of("code", "INVALID_REQUEST", "error", "Проверьте параметры запроса."));
             } catch (IllegalStateException exception) {
-                json(exchange, 409, Map.of("error", exception.getMessage()));
+                json(exchange, 409, Map.of("code", "STATE_CONFLICT", "error", "Стол изменился. Выберите ход заново."));
             }
         }
     }
@@ -103,7 +107,7 @@ public final class PokerBabyWeb implements AutoCloseable {
             }
             fields = form(new String(body, StandardCharsets.UTF_8));
         }
-        GameSession session = session(exchange);
+        GameSession session = session(exchange, path.equals("/api/state"));
         if (path.equals("/api/replay")) {
             Map<String, String> query = form(java.util.Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
             json(exchange, 200, session.replay(Long.parseLong(query.getOrDefault("hand", ""))));
@@ -112,7 +116,7 @@ public final class PokerBabyWeb implements AutoCloseable {
         }
     }
 
-    private GameSession session(HttpExchange exchange) {
+    private GameSession session(HttpExchange exchange, boolean open) {
         String cookie = exchange.getRequestHeaders().getFirst("Cookie");
         if (cookie != null) {
             for (String part : cookie.split(";")) {
@@ -124,6 +128,9 @@ public final class PokerBabyWeb implements AutoCloseable {
                     }
                 }
             }
+        }
+        if (!open) {
+            throw new TableConflict("SESSION_LOST", "Сессия истекла. Откройте стол и выберите ход заново.");
         }
         String id = UUID.randomUUID().toString();
         GameSession created = new GameSession();
@@ -145,8 +152,10 @@ public final class PokerBabyWeb implements AutoCloseable {
         for (String part : body.split("&")) {
             String[] pair = part.split("=", 2);
             if (pair.length == 2) {
-                fields.put(URLDecoder.decode(pair[0], StandardCharsets.UTF_8),
-                        URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
+                String key = URLDecoder.decode(pair[0], StandardCharsets.UTF_8);
+                if (fields.putIfAbsent(key, URLDecoder.decode(pair[1], StandardCharsets.UTF_8)) != null) {
+                    throw new IllegalArgumentException("Duplicate field");
+                }
             }
         }
         return fields;

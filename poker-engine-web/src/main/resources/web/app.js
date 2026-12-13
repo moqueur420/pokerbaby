@@ -339,15 +339,20 @@ async function request(command, fields = {}) {
         const options = { signal: controller.signal, credentials: "same-origin" };
         if (command !== "state" && command !== "replay") {
             options.method = "POST";
-            options.body = new URLSearchParams({ ...fields, version: String(state.version) });
+            const { matchId, handId } = command === "resume" ? replayData : state;
+            options.body = new URLSearchParams({ ...fields, matchId, handId, version: String(state.version) });
         }
         const query = command === "replay" ? `?${new URLSearchParams(fields)}` : "";
         const response = await fetch(`/api/${command}${query}`, options);
         const payload = await response.json();
         if (!response.ok) {
-            // Refresh after rejected or duplicated commands; never replay an uncertain wager.
-            const latest = await fetch("/api/state", { signal: controller.signal, credentials: "same-origin" });
-            if (latest.ok) { state = await latest.json(); replayData = null; render(); }
+            if (response.status === 409) {
+                $("resume-dialog").close();
+                $("reset-dialog").close();
+                state = replayData = range = null;
+                const latest = await fetch("/api/state", { signal: controller.signal, credentials: "same-origin" });
+                if (latest.ok) { state = await latest.json(); render(); }
+            }
             throw new Error(payload.error || "Не удалось выполнить действие.");
         }
         if (command === "replay") {
