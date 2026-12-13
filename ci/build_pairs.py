@@ -1,6 +1,7 @@
 """Run both historical snapshots on the same runner, using Bash on both OSes."""
 import json
 import os
+import hashlib
 from pathlib import Path
 import platform
 import shutil
@@ -12,6 +13,8 @@ import xml.etree.ElementTree as ET
 
 VERSIONS = ("b6179d2d87cefdbe50ad63e2d85c5d61da1db544", "2344842258df45d3119add80297cff3e0146bf30")
 OUTPUT = Path("build/pairs").resolve()
+BASH = os.environ.get("PAIR_BASH", "bash")
+GOLDEN_SHA = "341e51fff3cc6555381fdbd220a8f04f9ac86d81914ea9ca3b61db4e743649a9"
 
 
 def run(version, mode, label, home):
@@ -23,21 +26,26 @@ def run(version, mode, label, home):
             subprocess.run(["tar", "-xf", "-", "-C", temp], stdin=archive.stdout, check=True)
         if archive.returncode:
             raise RuntimeError("git archive failed")
+        corpus = Path(temp) / "poker-engine-core/src/test/resources/golden/hands-v1.txt"
+        if hashlib.sha256(corpus.read_bytes()).hexdigest() != GOLDEN_SHA:
+            raise RuntimeError(f"Golden data differs in {version}")
         command = "./gradlew build --no-daemon --stacktrace"
         if mode == "cold":
             command += " --no-build-cache"
-        start = time.perf_counter()
         with (directory / "gradle.log").open("wb") as log:
-            result = subprocess.run(["bash", "-c", command], cwd=temp,
+            started_at = time.time()
+            start = time.perf_counter()
+            result = subprocess.run([BASH, "-c", command], cwd=temp,
                                     env=dict(os.environ, GRADLE_USER_HOME=str(home)),
                                     stdout=log, stderr=subprocess.STDOUT)
-        elapsed = time.perf_counter() - start
+            elapsed = time.perf_counter() - start
+            finished_at = time.time()
         durations = {}
         for report in Path(temp).glob("*/build/test-results/test/TEST-*.xml"):
             durations[report.name] = float(ET.parse(report).getroot().attrib["time"])
             shutil.copyfile(report, directory / report.name)
         row = dict(version=version, mode=mode, pair=label, seconds=elapsed,
-                   status=result.returncode, junit=durations, start_unix=time.time() - elapsed)
+                   status=result.returncode, junit=durations, start_unix=started_at, end_unix=finished_at)
         (directory / "timing.json").write_text(json.dumps(row), encoding="utf-8")
         print(mode, label, version[:7], elapsed, result.returncode, flush=True)
         return row
@@ -46,7 +54,10 @@ def run(version, mode, label, home):
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     metadata = {k: os.getenv(k) for k in ("ImageOS", "ImageVersion", "JAVA_HOME", "GITHUB_RUN_ID")}
-    metadata["cpu"] = platform.processor() or subprocess.check_output(["lscpu"], text=True)
+    metadata["cpu"] = platform.processor() if os.name == "nt" else subprocess.check_output(["lscpu"], text=True)
+    metadata["bash"] = BASH
+    metadata["wrapper"] = {v: subprocess.check_output(
+        ["git", "show", f"{v}:gradle/wrapper/gradle-wrapper.properties"], text=True) for v in VERSIONS}
     metadata["jdk"] = subprocess.run(["java", "-version"], text=True, capture_output=True).stderr
     (OUTPUT / "runner.json").write_text(json.dumps(metadata), encoding="utf-8")
     with tempfile.TemporaryDirectory() as temp:

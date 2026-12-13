@@ -24,7 +24,10 @@ jobs:
           cache-disabled: true
       - name: Measure alternating build pairs
         shell: bash
-        run: python ci/build_pairs.py
+        run: |
+          export PAIR_BASH="$BASH"
+          if [[ "$RUNNER_OS" == Windows ]]; then export PAIR_BASH="$(cygpath -w "$BASH")"; fi
+          python ci/build_pairs.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:

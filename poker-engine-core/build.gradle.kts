@@ -33,9 +33,6 @@ tasks.register<JavaExec>("benchmarkHands") {
 
 dependencies {
     testImplementation(libs.junit.platform.launcher)
-}
-
-dependencies {
     "benchmarkImplementation"("org.openjdk.jmh:jmh-core:1.37")
     "benchmarkAnnotationProcessor"("org.openjdk.jmh:jmh-generator-annprocess:1.37")
 }
