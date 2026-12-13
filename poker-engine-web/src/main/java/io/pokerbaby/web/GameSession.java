@@ -49,6 +49,8 @@ final class GameSession {
         PlayerView view = hand.viewFor(0);
         LegalActions legal = view.legalActions();
         Map<String, Object> state = new LinkedHashMap<>();
+        state.put("matchId", match.matchId());
+        state.put("handId", hand.history().header().meta().handId());
         state.put("version", version);
         state.put("handNumber", handNumber);
         state.put("street", view.street().name());
@@ -73,10 +75,19 @@ final class GameSession {
         return state;
     }
 
-    synchronized Map<String, Object> replay(long number) {
+    private void verifyMatch(String matchId) {
+        if (matchId == null || matchId.isBlank()) throw new IllegalArgumentException("matchId");
+        if (!match.matchId().equals(matchId)) {
+            throw new TableConflict("MATCH_CHANGED", "Матч изменился. Выберите ход заново.");
+        }
+    }
+
+    synchronized Map<String, Object> replay(String matchId, long number) {
+        verifyMatch(matchId);
         SavedHand saved = savedHand(number);
         ReplayResult replay = HandReplayer.replay(saved.hand().history());
-        return Map.of("version", version, "handNumber", number, "outcomeVerified", replay.outcomeVerified(),
+        return Map.of("matchId", match.matchId(), "handId", saved.hand().history().header().meta().handId(),
+                "version", version, "handNumber", number, "outcomeVerified", replay.outcomeVerified(),
                 "steps", replay.steps().stream().map(step -> replayStep(saved, number, step)).toList());
     }
 
@@ -116,16 +127,27 @@ final class GameSession {
                 "net", view.stacks().get(0) - view.history().header().startingStacks().get(0))).orElse(null);
     }
 
+    private static String required(Map<String, String> fields, String name) {
+        String value = fields.get(name);
+        if (value == null || value.isBlank()) throw new IllegalArgumentException(name);
+        return value;
+    }
+
+    private static void verifyHand(HandState target, String id) {
+        if (!target.history().header().meta().handId().equals(id)) {
+            throw new TableConflict("HAND_CHANGED", "Раздача изменилась. Выберите ход заново.");
+        }
+    }
+
     synchronized Map<String, Object> command(String command, Map<String, String> fields) {
-        long expected;
-        try {
-            expected = Long.parseLong(fields.getOrDefault("version", ""));
-        } catch (NumberFormatException exception) {
-            throw new IllegalArgumentException("Обновите страницу перед следующим действием.");
-        }
+        String matchId = required(fields, "matchId");
+        String handId = required(fields, "handId");
+        long expected = Long.parseLong(required(fields, "version"));
+        verifyMatch(matchId);
         if (expected != version) {
-            throw new IllegalStateException("Состояние стола изменилось. Повторите действие.");
+            throw new TableConflict("STALE_VERSION", "Стол изменился. Выберите ход заново.");
         }
+        if (!command.equals("resume")) verifyHand(hand, handId);
         switch (command) {
             case "new" -> reset();
             case "next" -> {
@@ -138,7 +160,11 @@ final class GameSession {
                 if (hand.isComplete()) {
                     throw new IllegalStateException("Раздача уже завершена.");
                 }
-                Action action = switch (fields.getOrDefault("type", "")) {
+                String type = required(fields, "type");
+                if (fields.containsKey("to") != (type.equals("BET") || type.equals("RAISE"))) {
+                    throw new IllegalArgumentException("Unexpected bet amount");
+                }
+                Action action = switch (type) {
                     case "FOLD" -> Action.fold();
                     case "CHECK" -> Action.check();
                     case "CALL" -> Action.call();
@@ -149,7 +175,7 @@ final class GameSession {
                 hand = HandEngine.apply(hand, 0, action);
                 playBot();
             }
-            case "resume" -> resume(fields);
+            case "resume" -> resume(fields, handId);
             default -> throw new IllegalArgumentException("Неизвестная команда.");
         }
         version++;
@@ -157,17 +183,19 @@ final class GameSession {
         return state();
     }
 
-    private void resume(Map<String, String> fields) {
+    private void resume(Map<String, String> fields, String handId) {
         long number = Long.parseLong(fields.getOrDefault("hand", ""));
         int index = Integer.parseInt(fields.getOrDefault("step", ""));
         SavedHand saved = savedHand(number);
+        verifyHand(saved.hand(), handId);
         ReplayResult replay = HandReplayer.replay(saved.hand().history());
         if (index < 0 || index >= replay.steps().size()) {
             throw new IllegalArgumentException("Такого шага нет.");
         }
         HandSnapshot snapshot = replay.steps().get(index).snapshot();
-        if (!snapshot.decisionPoint() || snapshot.actingSeat().orElse(-1) != 0) {
-            throw new IllegalStateException("Продолжить можно только с точки вашего решения.");
+        if (!snapshot.decisionPoint() || snapshot.actingSeat().orElse(-1) != 0
+                || snapshot.holeCards().stream().anyMatch(cards -> cards.size() != 2)) {
+            throw new TableConflict("RESUME_UNAVAILABLE", "Продолжить можно только с точки вашего решения.");
         }
         Deck remaining = saved.originalDeck();
         for (int count = 0; count < 4 + snapshot.board().size(); count++) {
@@ -185,7 +213,7 @@ final class GameSession {
     private SavedHand savedHand(long number) {
         SavedHand saved = savedHands.get(number);
         if (saved == null) {
-            throw new IllegalStateException("Раздача больше не доступна. Обновите список.");
+            throw new TableConflict("HAND_UNAVAILABLE", "Раздача больше не доступна. Обновите список.");
         }
         return saved;
     }
