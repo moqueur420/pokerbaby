@@ -165,9 +165,14 @@ public final class PokerBabyWeb implements AutoCloseable {
         }
         List<String> origins = headers.get("Origin");
         if (origins == null) return true;
-        String expected = "http://" + headers.getFirst("Host");
-        return origins.size() == 1 && origins.getFirst().replaceFirst(":80$", "")
-                .equalsIgnoreCase(expected.replaceFirst(":80$", ""));
+        if (origins.size() != 1) return false;
+        String host = headers.getFirst("Host");
+        String expected = "http://" + host;
+        if (origins.getFirst().equalsIgnoreCase(expected)) return true;
+        // Only a valid Host on the default port may omit or add the port.
+        String alternate = host.endsWith(":80") ? expected.substring(0, expected.length() - 3)
+                : host.indexOf(':') < 0 ? expected + ":80" : null;
+        return origins.getFirst().equalsIgnoreCase(alternate);
     }
 
     private static boolean validFormType(HttpExchange exchange) {
