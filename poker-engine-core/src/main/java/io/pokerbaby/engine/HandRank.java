@@ -44,17 +44,26 @@ public final class HandRank implements Comparable<HandRank> {
         return mask;
     }
 
-    /** @return category of the best five cards */
+    /**
+     * Returns the category of the best five cards.
+     * @return category of the best five cards
+     */
     public HandCategory category() {
         return category;
     }
 
-    /** @return canonical immutable best five cards */
+    /**
+     * Returns the canonical immutable best five cards.
+     * @return canonical immutable best five cards
+     */
     public List<Card> cards() {
         return cards;
     }
 
-    /** @return strength including tie breakers */
+    /**
+     * Returns the strength including tie breakers.
+     * @return strength including tie breakers
+     */
     public int comparisonKey() {
         return comparisonKey;
     }
