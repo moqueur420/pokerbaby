@@ -111,10 +111,10 @@ final class HandValues {
         // A list is used throughout the public API. Suit order breaks ties only
         // when choosing a physical representative, never when comparing strength.
         long a = select(mask, score >>> 16);
-        long b = select(mask ^= a, score >>> 12);
-        long c = select(mask ^= b, score >>> 8);
-        long d = select(mask ^= c, score >>> 4);
-        long e = select(mask ^ d, score);
+        long b = select(mask ^ a, score >>> 12);
+        long c = select(mask ^ a ^ b, score >>> 8);
+        long d = select(mask ^ a ^ b ^ c, score >>> 4);
+        long e = select(mask ^ a ^ b ^ c ^ d, score);
         return List.of(Cards.fromBit(a), Cards.fromBit(b), Cards.fromBit(c), Cards.fromBit(d), Cards.fromBit(e));
     }
 
