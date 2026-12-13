@@ -10,7 +10,10 @@
 
 Подготовительный этап нового ТЗ выполнен: зафиксированы 10 000 эталонных раздач,
 добавлены стресс-тесты на 1 000 и 50 000 раздач с продолжением из каждой точки
-решения, расширены бенчмарки. Производственный код ядра пока не изменён.
+решения, расширены бенчмарки. Колода использует общий набор карт и маску
+остатка. Игра и повтор используют общие расчёты и неизменяемые блоки событий.
+Выбор лучших пяти карт и проверка маски доступны через `HandEvaluator.evaluate`
+и `HandEvaluator.strength`. Изменение типа `HandRank` описано в [CHANGELOG](CHANGELOG.md).
 Golden-файл сохраняется неизменным на весь цикл оптимизации.
 
 [Порядок задач и проверки](docs/optimization-plan.md),
@@ -37,7 +40,9 @@ Golden-файл сохраняется неизменным на весь цик
 
 Сервер слушает только локальный адрес `127.0.0.1`. Сессии разделены по cookie: обновление страницы сохраняет матч, перезапуск сервера сбрасывает его. Это локальное демо без аккаунтов и базы данных. HTML/CSS/JavaScript и HTTP-сервер JDK не требуют Node.js, npm или внешних зависимостей времени выполнения.
 
-Проверка веб-модуля: `.\gradlew.bat :poker-engine-web:check`.
+Сервер хранит до 100 сессий. Через 30 минут простоя сессия истекает. [Контракт API, настройки и правила восстановления](docs/web-api.md).
+
+Проверка веб-модуля выполняется командой `.\gradlew.bat :poker-engine-web:check`.
 
 ## Требования
 
@@ -86,6 +91,7 @@ Linux / macOS:
 .\gradlew.bat :poker-engine-core:optimizationCoverage
 
 # Повтор планового режима в PowerShell
+New-Item -ItemType Directory -Force build | Out-Null
 .\gradlew.bat slowTest --no-build-cache --rerun-tasks --no-daemon --stacktrace | Out-File -Encoding utf8 build/slow.log
 python ci/verify_slow.py --forced --log build/slow.log
 
@@ -237,6 +243,7 @@ ReplayResult replay = HandReplayer.replay(folded.history());
 // replay.outcomeVerified() == true
 HandSnapshot beforeAction = replay.decisions().getFirst().snapshot();
 HandState resumed = HandEngine.resume(beforeAction, first.deck());
+// При наличии исходной колоды используйте HandEngine.resumeFromDeck(beforeAction, originalDeck).
 // resumed.equals(first); можно применить другое действие
 ```
 
