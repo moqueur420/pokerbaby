@@ -10,7 +10,6 @@ final class HandValues {
     private static final long RANK_LANE = 0x1111111111111L;
     private static final long WHEEL = (1L << 48) | 0x1111L;
     private static final List<HandCategory> CATEGORIES = List.of(HandCategory.values());
-    private static final List<Card> CARDS = createCards();
 
     private HandValues() {
     }
@@ -23,7 +22,7 @@ final class HandValues {
         long mask = 0;
         for (Card card : cards) {
             Objects.requireNonNull(card, "card");
-            long bit = 1L << (card.rank().ordinal() * 4 + card.suit().ordinal());
+            long bit = Cards.bit(card);
             if ((mask & bit) != 0) {
                 throw new IllegalArgumentException("Duplicate card: " + card);
             }
@@ -117,7 +116,7 @@ final class HandValues {
             int rank = (score >>> shift) & 15;
             long candidates = mask & (15L << ((rank - 2) * 4));
             long chosen = Long.lowestOneBit(candidates);
-            selected.add(CARDS.get(Long.numberOfTrailingZeros(chosen)));
+            selected.add(Cards.fromBit(chosen));
             mask &= ~chosen;
         }
         return List.copyOf(selected);
@@ -165,15 +164,5 @@ final class HandValues {
 
     private static long rankBit(int rank) {
         return 1L << ((rank - 2) * 4);
-    }
-
-    private static List<Card> createCards() {
-        List<Card> cards = new ArrayList<>(52);
-        for (Rank rank : Rank.values()) {
-            for (Suit suit : Suit.values()) {
-                cards.add(new Card(rank, suit));
-            }
-        }
-        return List.copyOf(cards);
     }
 }
