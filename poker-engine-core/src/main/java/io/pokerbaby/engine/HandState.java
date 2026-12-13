@@ -69,7 +69,10 @@ public record HandState(Street street, List<Card> board, List<List<Card>> holeCa
                 || actingSeat.isEmpty() != result.isPresent()) {
             throw new IllegalArgumentException("Inconsistent street, board, actor or result");
         }
-        Checks.disjointCards(holeCards.get(0), holeCards.get(1), board, deck.remainingCards());
+        long dealt = Checks.disjointCards(holeCards.get(0), holeCards.get(1), board);
+        if ((deck.remainingMask() & dealt) != 0) {
+            throw new IllegalArgumentException("Remaining deck includes a dealt card");
+        }
         if (Math.addExact(stacks.total(), contributions.total()) != history.header().startingStacks().total()) {
             throw new IllegalArgumentException("Hand state does not conserve chips");
         }

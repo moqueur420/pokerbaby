@@ -58,16 +58,17 @@ final class Checks {
     }
 
     @SafeVarargs
-    static void disjointCards(List<Card>... groups) {
+    static long disjointCards(List<Card>... groups) {
         long seen = 0;
         for (List<Card> group : groups) {
             for (Card card : group) {
-                long bit = 1L << (card.rank().ordinal() * 4 + card.suit().ordinal());
+                long bit = Cards.bit(card);
                 if ((seen & bit) != 0) {
                     throw new IllegalArgumentException("Repeated dealt or remaining card: " + card);
                 }
                 seen |= bit;
             }
         }
+        return seen;
     }
 }

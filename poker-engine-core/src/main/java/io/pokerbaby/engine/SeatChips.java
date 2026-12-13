@@ -1,6 +1,5 @@
 package io.pokerbaby.engine;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /** Immutable non-negative chip amounts indexed by seats 0 and 1. */
@@ -12,25 +11,15 @@ public final class SeatChips {
     /** Default initial stack per player. */
     public static final long DEFAULT_STACK = 10_000L;
 
-    private final List<Long> values;
-    private final long total;
+    private final long first;
+    private final long second;
 
-    private SeatChips(List<Long> values) {
-        this.values = List.copyOf(values);
-        if (this.values.size() != 2) {
-            throw new IllegalArgumentException("Exactly two chip amounts are required");
+    private SeatChips(long first, long second) {
+        if (first < 0 || second < 0 || first > MAX_TOTAL || second > MAX_TOTAL - first) {
+            throw new IllegalArgumentException("Invalid chip amounts or total beyond " + MAX_TOTAL);
         }
-        long sum = 0;
-        for (long value : this.values) {
-            if (value < 0 || value > MAX_TOTAL) {
-                throw new IllegalArgumentException("Chip amount is outside the supported range: " + value);
-            }
-            sum = Math.addExact(sum, value);
-        }
-        if (sum > MAX_TOTAL) {
-            throw new IllegalArgumentException("Total chip amount exceeds " + MAX_TOTAL);
-        }
-        this.total = sum;
+        this.first = first;
+        this.second = second;
     }
 
     /**
@@ -41,7 +30,7 @@ public final class SeatChips {
      * @throws IllegalArgumentException if a value or total is out of range
      */
     public static SeatChips of(long seat0, long seat1) {
-        return copyOf(List.of(seat0, seat1));
+        return new SeatChips(seat0, seat1);
     }
 
     /**
@@ -51,7 +40,9 @@ public final class SeatChips {
      * @throws IllegalArgumentException if the size, a value, or total is invalid
      */
     public static SeatChips copyOf(List<Long> values) {
-        return new SeatChips(values);
+        List<Long> copy = List.copyOf(values);
+        if (copy.size() != 2) throw new IllegalArgumentException("Exactly two chip amounts are required");
+        return new SeatChips(copy.get(0), copy.get(1));
     }
 
     /**
@@ -59,7 +50,7 @@ public final class SeatChips {
      * @return immutable amounts in seat order
      */
     public List<Long> values() {
-        return values;
+        return List.of(first, second);
     }
 
     /**
@@ -69,7 +60,7 @@ public final class SeatChips {
      * @throws IllegalArgumentException if the seat is invalid
      */
     public long get(int seat) {
-        return values.get(Checks.seat(seat));
+        return Checks.seat(seat) == 0 ? first : second;
     }
 
     /**
@@ -77,7 +68,7 @@ public final class SeatChips {
      * @return the sum, calculated with overflow checking
      */
     public long total() {
-        return total;
+        return first + second;
     }
 
     /**
@@ -88,9 +79,7 @@ public final class SeatChips {
      * @throws IllegalArgumentException if the seat, amount, or total is invalid
      */
     public SeatChips with(int seat, long amount) {
-        List<Long> updated = new ArrayList<>(values);
-        updated.set(Checks.seat(seat), amount);
-        return copyOf(updated);
+        return Checks.seat(seat) == 0 ? of(amount, second) : of(first, amount);
     }
 
     /**
@@ -98,10 +87,8 @@ public final class SeatChips {
      * @throws IllegalArgumentException if a stack is zero or above the initial limit
      */
     public void validateMatchStart() {
-        for (long value : values) {
-            if (value < 1 || value > MAX_INITIAL_STACK) {
-                throw new IllegalArgumentException("Initial match stacks must be between 1 and " + MAX_INITIAL_STACK);
-            }
+        if (first < 1 || first > MAX_INITIAL_STACK || second < 1 || second > MAX_INITIAL_STACK) {
+            throw new IllegalArgumentException("Initial match stacks must be between 1 and " + MAX_INITIAL_STACK);
         }
     }
 
@@ -110,7 +97,7 @@ public final class SeatChips {
      * @throws IllegalArgumentException if either player has no chips
      */
     public void validateHandStart() {
-        if (values.contains(0L)) {
+        if (first == 0 || second == 0) {
             throw new IllegalArgumentException("A hand requires two positive stacks");
         }
     }
@@ -121,7 +108,7 @@ public final class SeatChips {
      * @throws IllegalArgumentException if combined supply exceeds the supported limit
      */
     public void validateResume(SeatChips contributions) {
-        if (Math.addExact(total, contributions.total()) > MAX_TOTAL) {
+        if (Math.addExact(total(), contributions.total()) > MAX_TOTAL) {
             throw new IllegalArgumentException("Stacks and contributions exceed " + MAX_TOTAL);
         }
     }
@@ -129,18 +116,18 @@ public final class SeatChips {
     /** {@inheritDoc} */
     @Override
     public boolean equals(Object other) {
-        return this == other || other instanceof SeatChips chips && values.equals(chips.values);
+        return this == other || other instanceof SeatChips chips && first == chips.first && second == chips.second;
     }
 
     /** {@inheritDoc} */
     @Override
     public int hashCode() {
-        return values.hashCode();
+        return 31 * (31 + Long.hashCode(first)) + Long.hashCode(second);
     }
 
     /** @return chip amounts in seat order */
     @Override
     public String toString() {
-        return values.toString();
+        return "[" + first + ", " + second + "]";
     }
 }

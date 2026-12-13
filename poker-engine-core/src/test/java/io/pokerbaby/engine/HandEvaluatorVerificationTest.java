@@ -16,6 +16,7 @@ class HandEvaluatorVerificationTest {
     void allFiveCardHands() {
         List<Card> deck = Deck.standard().cards();
         long[] frequencies = new long[9];
+        var keys = new java.util.TreeMap<Integer, Integer>();
         for (int a = 0; a < 48; a++) {
             for (int b = a + 1; b < 49; b++) {
                 for (int c = b + 1; c < 50; c++) {
@@ -24,11 +25,22 @@ class HandEvaluatorVerificationTest {
                             HandRank rank = HandEvaluator.evaluate(List.of(
                                     deck.get(a), deck.get(b), deck.get(c), deck.get(d), deck.get(e)));
                             frequencies[rank.category().ordinal()]++;
+                            int reference = FiveCardReference.score(List.of(
+                                    deck.get(a), deck.get(b), deck.get(c), deck.get(d), deck.get(e)));
+                            Integer previous = keys.putIfAbsent(reference, rank.comparisonKey());
+                            if (previous != null) assertEquals(previous.intValue(), rank.comparisonKey());
+                            assertEquals(rank.comparisonKey(), HandEvaluator.strength(HandValues.mask(rank.cards(), 5, 5)));
                         }
                     }
                 }
             }
         }
+        int last = -1;
+        for (int strength : keys.values()) {
+            assertTrue(strength > last);
+            last = strength;
+        }
+        assertEquals(7462, keys.size());
         assertArrayEquals(new long[] {1_302_540, 1_098_240, 123_552, 54_912, 10_200, 5_108, 3_744, 624, 40},
                 frequencies);
         long total = 0;
@@ -76,6 +88,7 @@ class HandEvaluatorVerificationTest {
         for (int sample = 0; sample < samples; sample++) {
             List<Card> input = Deck.shuffled(random).cards().subList(0, cardCount);
             HandRank actual = HandEvaluator.evaluate(input);
+            assertEquals(actual.comparisonKey(), HandEvaluator.strength(HandValues.mask(input, 5, 7)));
             int expected = FiveCardReference.bestScore(input);
             int actualReference = FiveCardReference.score(actual.cards());
             assertEquals(expected, actualReference, () -> "Input " + input + ", result " + actual);

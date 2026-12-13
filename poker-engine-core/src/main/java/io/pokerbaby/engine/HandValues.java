@@ -1,6 +1,5 @@
 package io.pokerbaby.engine;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -10,7 +9,6 @@ final class HandValues {
     private static final long RANK_LANE = 0x1111111111111L;
     private static final long WHEEL = (1L << 48) | 0x1111L;
     private static final List<HandCategory> CATEGORIES = List.of(HandCategory.values());
-    private static final List<Card> CARDS = createCards();
 
     private HandValues() {
     }
@@ -23,7 +21,7 @@ final class HandValues {
         long mask = 0;
         for (Card card : cards) {
             Objects.requireNonNull(card, "card");
-            long bit = 1L << (card.rank().ordinal() * 4 + card.suit().ordinal());
+            long bit = Cards.bit(card);
             if ((mask & bit) != 0) {
                 throw new IllegalArgumentException("Duplicate card: " + card);
             }
@@ -112,15 +110,16 @@ final class HandValues {
         }
         // A list is used throughout the public API. Suit order breaks ties only
         // when choosing a physical representative, never when comparing strength.
-        List<Card> selected = new ArrayList<>(5);
-        for (int shift = 16; shift >= 0; shift -= 4) {
-            int rank = (score >>> shift) & 15;
-            long candidates = mask & (15L << ((rank - 2) * 4));
-            long chosen = Long.lowestOneBit(candidates);
-            selected.add(CARDS.get(Long.numberOfTrailingZeros(chosen)));
-            mask &= ~chosen;
-        }
-        return List.copyOf(selected);
+        long a = select(mask, score >>> 16);
+        long b = select(mask ^ a, score >>> 12);
+        long c = select(mask ^ a ^ b, score >>> 8);
+        long d = select(mask ^ a ^ b ^ c, score >>> 4);
+        long e = select(mask ^ a ^ b ^ c ^ d, score);
+        return List.of(Cards.fromBit(a), Cards.fromBit(b), Cards.fromBit(c), Cards.fromBit(d), Cards.fromBit(e));
+    }
+
+    private static long select(long mask, int digit) {
+        return Long.lowestOneBit(mask & (15L << (((digit & 15) - 2) * 4)));
     }
 
     private static long flushRanks(long mask) {
@@ -165,15 +164,5 @@ final class HandValues {
 
     private static long rankBit(int rank) {
         return 1L << ((rank - 2) * 4);
-    }
-
-    private static List<Card> createCards() {
-        List<Card> cards = new ArrayList<>(52);
-        for (Rank rank : Rank.values()) {
-            for (Suit suit : Suit.values()) {
-                cards.add(new Card(rank, suit));
-            }
-        }
-        return List.copyOf(cards);
     }
 }

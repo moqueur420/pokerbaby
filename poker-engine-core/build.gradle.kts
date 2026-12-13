@@ -31,6 +31,32 @@ tasks.register<JavaExec>("benchmarkHands") {
     jvmArgs("-Xms512m", "-Xmx512m", "-XX:ActiveProcessorCount=1", "-XX:+UseSerialGC")
 }
 
+dependencies {
+    testImplementation(libs.junit.platform.launcher)
+}
+
+dependencies {
+    "benchmarkImplementation"("org.openjdk.jmh:jmh-core:1.37")
+    "benchmarkAnnotationProcessor"("org.openjdk.jmh:jmh-generator-annprocess:1.37")
+}
+
+tasks.register<JavaExec>("jmh") {
+    group = "verification"
+    classpath = benchmark.runtimeClasspath
+    mainClass.set("org.openjdk.jmh.Main")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
+val inventory = tasks.register<JavaExec>("discoverSlowTests") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.pokerbaby.engine.SlowInventory")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    args(sourceSets.test.get().output.classesDirs.singleFile,
+        layout.buildDirectory.file("slow-discovered.tsv").get().asFile)
+}
+
+tasks.named("slowTest") { dependsOn(inventory) }
+
 val productionClasses = sourceSets.main.get().output.classesDirs.asFileTree.matching {
     include("**/*.class")
     exclude("**/package-info.class")
@@ -45,6 +71,21 @@ tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
                 counter = "LINE"
                 value = "COVEREDRATIO"
                 minimum = "0.90".toBigDecimal()
+            }
+        }
+    }
+}
+
+tasks.register<JacocoCoverageVerification>("optimizationCoverage") {
+    group = "verification"
+    dependsOn(tasks.test)
+    executionData(tasks.test.get())
+    sourceSets(sourceSets.main.get())
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                minimum = "0.98".toBigDecimal()
             }
         }
     }

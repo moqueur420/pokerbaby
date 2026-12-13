@@ -19,7 +19,20 @@ public final class HandEvaluator {
      */
     public static HandRank evaluate(Collection<Card> cards) {
         long mask = HandValues.mask(cards, 5, 7);
-        int score = HandValues.score(mask);
-        return new HandRank(HandValues.category(score), HandValues.bestCards(mask, score), score);
+        return HandRank.evaluated(mask);
+    }
+
+    /**
+     * Scores a hand without materializing the best five cards.
+     * @param mask five to seven bits at positions 4 * rank ordinal + suit ordinal
+     * @return the same key as {@link HandRank#comparisonKey()}
+     * @throws IllegalArgumentException for high bits or an invalid card count
+     */
+    public static int strength(long mask) {
+        int count = Long.bitCount(mask);
+        if ((mask & ~Cards.FULL_MASK) != 0 || count < 5 || count > 7) {
+            throw new IllegalArgumentException("Expected five to seven cards in bits 0 to 51");
+        }
+        return HandValues.score(mask);
     }
 }
