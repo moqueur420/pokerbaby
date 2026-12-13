@@ -167,6 +167,22 @@ class PokerBabyWebTest {
         return matcher.group(1);
     }
 
+    @Test
+    void fullStoreKeepsExistingTableAndRejectsOtherClientsWithoutCookie() throws Exception {
+        app.close();
+        app = new PokerBabyWeb(0, new SessionStore.Settings(1, Duration.ofMinutes(30), Duration.ofMinutes(1)),
+                java.time.Clock.systemUTC(), () -> new GameSession(new java.util.Random(42), new java.util.Random(7)));
+        var first = get("/api/state");
+        assertTrue(first.body().contains("\"holeCards\":[\"2s\",\"Jh\"]"));
+        try (var other = HttpClient.newHttpClient()) {
+            var response = other.send(HttpRequest.newBuilder(uri("/api/state")).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, response.statusCode());
+            assertTrue(response.body().contains("SESSION_LIMIT"));
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        }
+        assertEquals(first.body(), get("/api/state").body());
+    }
+
     private URI uri(String path) {
         return URI.create("http://127.0.0.1:" + app.port() + path);
     }

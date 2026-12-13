@@ -19,7 +19,6 @@ import io.pokerbaby.engine.SeatChips;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
 
@@ -33,10 +32,6 @@ final class GameSession {
     private final Map<Long, SavedHand> savedHands = new LinkedHashMap<>();
     private long handNumber;
     private long version;
-
-    GameSession() {
-        this(new Random(), new Random());
-    }
 
     GameSession(RandomGenerator decks, RandomGenerator bot) {
         this.decks = decks;

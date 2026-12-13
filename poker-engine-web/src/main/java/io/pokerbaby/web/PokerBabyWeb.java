@@ -11,8 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -21,10 +21,17 @@ public final class PokerBabyWeb implements AutoCloseable {
     private static final int MAX_BODY = 4096;
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final Map<String, GameSession> sessions = new ConcurrentHashMap<>();
+    private final SessionStore sessions;
 
     PokerBabyWeb(int port) throws IOException {
+        this(port, SessionStore.Settings.configured(), Clock.systemUTC(),
+                () -> new GameSession(new SecureRandom(), new SecureRandom()));
+    }
+
+    PokerBabyWeb(int port, SessionStore.Settings settings, Clock clock,
+                 java.util.function.Supplier<GameSession> factory) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        sessions = new SessionStore(clock, settings, factory);
         server.setExecutor(executor);
         server.createContext("/", this::handle);
         server.start();
@@ -65,6 +72,8 @@ public final class PokerBabyWeb implements AutoCloseable {
                 } else {
                     asset(exchange, path);
                 }
+            } catch (SessionStore.Full full) {
+                json(exchange, 503, Map.of("code", "SESSION_LIMIT", "error", "Все столы заняты. Попробуйте позже."));
             } catch (TableConflict conflict) {
                 json(exchange, 409, Map.of("code", conflict.code, "error", conflict.getMessage()));
             } catch (IllegalActionException exception) {
@@ -107,36 +116,33 @@ public final class PokerBabyWeb implements AutoCloseable {
             }
             fields = form(new String(body, StandardCharsets.UTF_8));
         }
-        GameSession session = session(exchange, path.equals("/api/state"));
-        if (path.equals("/api/replay")) {
-            Map<String, String> query = form(java.util.Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
-            json(exchange, 200, session.replay(query.get("matchId"), Long.parseLong(query.getOrDefault("hand", ""))));
-        } else {
-            json(exchange, 200, reading ? session.state() : session.command(path.substring(5), fields));
+        try (var lease = sessions.acquire(cookie(exchange), path.equals("/api/state"))) {
+            GameSession session = lease.session();
+            Object response;
+            if (path.equals("/api/replay")) {
+                Map<String, String> query = form(java.util.Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
+                response = session.replay(query.get("matchId"), Long.parseLong(query.getOrDefault("hand", "")));
+            } else {
+                response = reading ? session.state() : session.command(path.substring(5), fields);
+            }
+            if (lease.newCookie() != null) {
+                exchange.getResponseHeaders().add("Set-Cookie",
+                        "pokerbaby=" + lease.newCookie() + "; Path=/; HttpOnly; SameSite=Strict");
+            }
+            json(exchange, 200, response);
+            lease.succeeded();
         }
     }
 
-    private GameSession session(HttpExchange exchange, boolean open) {
+    private static String cookie(HttpExchange exchange) {
         String cookie = exchange.getRequestHeaders().getFirst("Cookie");
         if (cookie != null) {
             for (String part : cookie.split(";")) {
                 String[] pair = part.trim().split("=", 2);
-                if (pair.length == 2 && pair[0].equals("pokerbaby")) {
-                    GameSession existing = sessions.get(pair[1]);
-                    if (existing != null) {
-                        return existing;
-                    }
-                }
+                if (pair.length == 2 && pair[0].equals("pokerbaby")) return pair[1];
             }
         }
-        if (!open) {
-            throw new TableConflict("SESSION_LOST", "Сессия истекла. Откройте стол и выберите ход заново.");
-        }
-        String id = UUID.randomUUID().toString();
-        GameSession created = new GameSession();
-        sessions.put(id, created);
-        exchange.getResponseHeaders().add("Set-Cookie", "pokerbaby=" + id + "; Path=/; HttpOnly; SameSite=Strict");
-        return created;
+        return null;
     }
 
     private static boolean sameOrigin(HttpExchange exchange) {
@@ -207,5 +213,6 @@ public final class PokerBabyWeb implements AutoCloseable {
     public void close() {
         server.stop(0);
         executor.close();
+        sessions.close();
     }
 }
