@@ -183,6 +183,79 @@ class PokerBabyWebTest {
         assertEquals(first.body(), get("/api/state").body());
     }
 
+    @Test
+    void hostAndOriginAreCheckedBeforeDispatch() throws Exception {
+        String local = "localhost:" + app.port();
+        assertTrue(rawGet("Host: " + local.toUpperCase(java.util.Locale.ROOT)).contains("200 OK"));
+        for (String headers : java.util.List.of("Host: other:" + app.port(), "Host: localhost", "Host: localhost:1",
+                "Host: " + local + "\r\nHost: " + local)) {
+            assertTrue(rawGet(headers).contains("INVALID_HOST"), headers);
+        }
+        var request = HttpRequest.newBuilder(uri("/api/action")).header("Sec-Fetch-Site", "cross-site")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(client.send(request, HttpResponse.BodyHandlers.ofString()), 403, "INVALID_ORIGIN");
+    }
+
+    private String rawGet(String headers) throws IOException {
+        try (var socket = new java.net.Socket("127.0.0.1", app.port())) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write(("GET /api/state HTTP/1.1\r\n" + headers
+                    + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return new String(socket.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void rejectsMalformedFieldsAndPreservesStateAtBothSizeLimits() throws Exception {
+        var state = get("/api/state");
+        String fields = target(state) + "&version=0";
+        for (String invalid : java.util.List.of("version=0&type=FOLD", fields + "&type=FOLD&version=0",
+                fields + "&type=FOLD&%74ype=CHECK", fields + "&type=BET", fields + "&type=FOLD&to=10",
+                fields + "&type=RAISE&to=9223372036854775808", fields + "&type=%FF",
+                fields + "&type=FOLD&bad", fields + "&type=%x")) {
+            assertError(post("/api/action", invalid), 400, "INVALID_REQUEST");
+        }
+        String padded = fields + "&type=RAISE&to=199&extra=";
+        padded += "x".repeat(4096 - padded.length());
+        assertError(post("/api/action", padded), 400, "INVALID_ACTION");
+        assertError(post("/api/action", padded + "x"), 413, "BODY_TOO_LARGE");
+        assertError(post("/api/resume", fields + "&hand=1&step=999"), 400, "INVALID_REQUEST");
+        assertError(post("/api/resume", fields + "&hand=1&step=0"), 409, "RESUME_UNAVAILABLE");
+        assertError(post("/api/next", fields), 409, "STATE_CONFLICT");
+        assertError(get("/api/replay?matchId=" + id(state, "matchId") + "&hand=999"), 409, "HAND_UNAVAILABLE");
+        assertError(get("/api/missing"), 404, "NOT_FOUND");
+        var wrongMethod = get("/api/action");
+        assertError(wrongMethod, 405, "METHOD_NOT_ALLOWED");
+        assertEquals("POST", wrongMethod.headers().firstValue("Allow").orElseThrow());
+        var request = HttpRequest.newBuilder(uri("/api/action"))
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=windows-1251")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(client.send(request, HttpResponse.BodyHandlers.ofString()), 415, "UNSUPPORTED_MEDIA");
+        assertEquals(state.body(), get("/api/state").body());
+    }
+
+    @Test
+    void internalFailuresDoNotLeakServerDetailsOrReserveTheLastSlot() throws Exception {
+        app.close();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        app = new PokerBabyWeb(0, new SessionStore.Settings(1, Duration.ofMinutes(30), Duration.ofMinutes(1)),
+                java.time.Clock.systemUTC(), () -> {
+                    if (calls.getAndIncrement() == 0) throw new IllegalStateException("private details");
+                    return new GameSession(new java.util.Random(42), new java.util.Random(7));
+                });
+        var error = get("/api/state");
+        assertError(error, 500, "INTERNAL_ERROR");
+        assertFalse(error.body().contains("private details"));
+        assertEquals(200, get("/api/state").statusCode());
+    }
+
+    private static void assertError(HttpResponse<String> response, int status, String code) {
+        assertEquals(status, response.statusCode(), response.body());
+        assertTrue(response.body().contains("\"code\":\"" + code + "\""), response.body());
+        assertTrue(response.body().contains("\"error\":\""));
+        assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+    }
+
     private URI uri(String path) {
         return URI.create("http://127.0.0.1:" + app.port() + path);
     }

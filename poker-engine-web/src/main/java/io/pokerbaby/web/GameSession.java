@@ -32,6 +32,15 @@ final class GameSession {
     private final Map<Long, SavedHand> savedHands = new LinkedHashMap<>();
     private long handNumber;
     private long version;
+    private CachedReplay cached;
+    private int replayComputations;
+
+    private record ReplayKey(String matchId, String handId, long version, int viewer) {}
+    private record CachedReplay(ReplayKey key, ReplayResult replay, Map<String, Object> response) {}
+
+    synchronized int replayComputations() {
+        return replayComputations;
+    }
 
     GameSession(RandomGenerator decks, RandomGenerator bot) {
         this.decks = decks;
@@ -80,13 +89,34 @@ final class GameSession {
     synchronized Map<String, Object> replay(String matchId, long number) {
         verifyMatch(matchId);
         SavedHand saved = savedHand(number);
-        ReplayResult replay = HandReplayer.replay(saved.hand().history());
-        return Map.of("matchId", match.matchId(), "handId", saved.hand().history().header().meta().handId(),
-                "version", version, "handNumber", number, "outcomeVerified", replay.outcomeVerified(),
-                "steps", replay.steps().stream().map(step -> replayStep(saved, number, step)).toList());
+        return cachedReplay(saved, number).response();
     }
 
-    private Map<String, Object> replayStep(SavedHand saved, long number, ReplayStep step) {
+    private CachedReplay cachedReplay(SavedHand saved, long number) {
+        HandState target = saved.hand();
+        var key = new ReplayKey(match.matchId(), target.meta().handId(), version, 0);
+        if (cached == null || !cached.key().equals(key)) {
+            ReplayResult replay = HandReplayer.replay(target.history());
+            replayComputations++;
+            cached = new CachedReplay(key, replay, replayResponse(key.matchId(), number, version, target, replay));
+        }
+        return cached;
+    }
+
+    static Map<String, Object> replayResponse(String matchId, long number, long version,
+                                               HandState hand, ReplayResult replay) {
+        return Map.of("matchId", matchId, "handId", hand.meta().handId(),
+                "version", version, "handNumber", number, "outcomeVerified", replay.outcomeVerified(),
+                "events", hand.history().events().stream().map(GameSession::visibleEvent).toList(),
+                "steps", replay.steps().stream().map(step -> replayStep(hand, number, step)).toList());
+    }
+
+    private static Map<String, Object> visibleEvent(HandEvent item) {
+        return item instanceof HandEvent.DealHole hole && hole.seat() == 1
+                ? Map.of("type", "deal_hidden", "seat", 1) : event(item);
+    }
+
+    private static Map<String, Object> replayStep(HandState hand, long number, ReplayStep step) {
         // Redact each historical prefix independently; never backfill future reveals.
         HandSnapshot snapshot = step.snapshot().forPlayer(0);
         Map<String, Object> view = new LinkedHashMap<>();
@@ -105,11 +135,9 @@ final class GameSession {
         view.put("actingSeat", snapshot.actingSeat().orElse(-1));
         view.put("decisionPoint", snapshot.decisionPoint());
         view.put("legal", Map.of("fold", false, "check", false, "callAmount", 0, "bet", Map.of(), "raise", Map.of()));
-        view.put("history", snapshot.history().events().stream().map(GameSession::event).toList());
-        view.put("result", snapshot.isComplete() ? stateResult(saved.hand().viewFor(0)) : null);
-        Map<String, Object> fact = step.event().map(item -> item instanceof HandEvent.DealHole hole && hole.seat() == 1
-                ? Map.<String, Object>of("type", "deal_hidden", "seat", 1) : event(item)).orElse(Map.of());
-        return Map.of("number", step.eventNumber(), "event", fact, "state", view,
+        view.put("result", snapshot.isComplete() ? stateResult(hand.viewFor(0)) : null);
+        return Map.of("number", step.eventNumber(), "prefixEnd", step.eventNumber(),
+                "state", java.util.Collections.unmodifiableMap(view),
                 "canResume", snapshot.decisionPoint() && snapshot.actingSeat().orElse(-1) == 0
                         && step.snapshot().holeCards().stream().allMatch(handCards -> handCards.size() == 2));
     }
@@ -138,6 +166,7 @@ final class GameSession {
         String matchId = required(fields, "matchId");
         String handId = required(fields, "handId");
         long expected = Long.parseLong(required(fields, "version"));
+        if (expected < 0) throw new IllegalArgumentException("version");
         verifyMatch(matchId);
         if (expected != version) {
             throw new TableConflict("STALE_VERSION", "Стол изменился. Выберите ход заново.");
@@ -147,13 +176,13 @@ final class GameSession {
             case "new" -> reset();
             case "next" -> {
                 if (!hand.isComplete() || match.isOver()) {
-                    throw new IllegalStateException("Следующая раздача пока недоступна.");
+                    throw new TableConflict("STATE_CONFLICT", "Следующая раздача пока недоступна.");
                 }
                 startHand();
             }
             case "action" -> {
                 if (hand.isComplete()) {
-                    throw new IllegalStateException("Раздача уже завершена.");
+                    throw new TableConflict("STATE_CONFLICT", "Раздача уже завершена.");
                 }
                 String type = required(fields, "type");
                 if (fields.containsKey("to") != (type.equals("BET") || type.equals("RAISE"))) {
@@ -174,6 +203,7 @@ final class GameSession {
             default -> throw new IllegalArgumentException("Неизвестная команда.");
         }
         version++;
+        cached = null;
         remember();
         return state();
     }
@@ -183,7 +213,7 @@ final class GameSession {
         int index = Integer.parseInt(fields.getOrDefault("step", ""));
         SavedHand saved = savedHand(number);
         verifyHand(saved.hand(), handId);
-        ReplayResult replay = HandReplayer.replay(saved.hand().history());
+        ReplayResult replay = cachedReplay(saved, number).replay();
         if (index < 0 || index >= replay.steps().size()) {
             throw new IllegalArgumentException("Такого шага нет.");
         }
@@ -206,6 +236,7 @@ final class GameSession {
     }
 
     private SavedHand savedHand(long number) {
+        if (number < 1) throw new IllegalArgumentException("hand");
         SavedHand saved = savedHands.get(number);
         if (saved == null) {
             throw new TableConflict("HAND_UNAVAILABLE", "Раздача больше не доступна. Обновите список.");

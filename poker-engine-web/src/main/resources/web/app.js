@@ -15,6 +15,7 @@ let renderedBoard = "";
 let replayData = null;
 let replayIndex = 0;
 let pendingResume = null;
+let loadingReplay = null;
 
 function cancelResume() {
     pendingResume = null;
@@ -22,7 +23,10 @@ function cancelResume() {
 }
 
 function tableState() {
-    return replayData ? replayData.steps[replayIndex].state : state;
+    if (!replayData) return state;
+    const step = replayData.steps[replayIndex];
+    const history = replayData.events.slice(0, step.prefixEnd).filter(event => event.type !== "deal_hidden");
+    return { ...step.state, history };
 }
 
 function nextBettingLevel(level, event) {
@@ -159,7 +163,7 @@ function lockControls() {
     updateRaiseButton();
     $("replay-open").disabled = !state || busy;
     $("hand-select").disabled = !state || busy;
-    $("replay-exit").disabled = !state || busy;
+    $("replay-exit").disabled = !state || (busy && !loadingReplay);
     $("replay-slider").disabled = !state || busy;
     $("replay-prev").disabled = !state || busy || replayIndex === 0;
     $("replay-next").disabled = !state || busy || !replayData || replayIndex === replayData.steps.length - 1;
@@ -214,7 +218,7 @@ function render() {
     }
     labelButton("call-button", s.legal.check ? "Чек" : "Колл", s.legal.check ? "Без ставки" : chips(s.legal.callAmount));
     if (s.complete && !replayData) renderResult();
-    if (replayData) renderReplay();
+    if (replayData) renderReplay(s.history);
     renderHandSelect();
     renderHistory(s);
     lockControls();
@@ -249,13 +253,13 @@ function replayEventText(event, history) {
     }
 }
 
-function renderReplay() {
+function renderReplay(history) {
     const step = replayData.steps[replayIndex];
     $("replay-title").textContent = `Раздача № ${replayData.handNumber}`;
     $("replay-slider").max = String(replayData.steps.length - 1);
     $("replay-slider").value = String(replayIndex);
     $("replay-progress").textContent = `${replayIndex} / ${replayData.steps.length - 1}`;
-    $("replay-event").textContent = replayEventText(step.event, step.state.history);
+    $("replay-event").textContent = replayEventText(replayData.events[step.prefixEnd - 1] ?? {}, history);
     $("status").textContent = "Просмотр истории";
     $("decision-hint").textContent = step.state.decisionPoint ? (step.state.actingSeat === 0 ? "Точка вашего решения" : "Точка решения бота") : "Событие раздачи";
     $("human-tag").textContent = step.canResume ? "ВАШЕ РЕШЕНИЕ" : "ИГРОК";
@@ -291,7 +295,7 @@ function renderResult() {
 }
 
 function renderHistory(view) {
-    const key = `${view.handNumber}:${JSON.stringify(view.history)}`;
+    const key = `${Boolean(replayData)}:${view.handNumber}:${JSON.stringify(view.history)}`;
     if (key === renderedHistory) return;
     renderedHistory = key;
     const list = $("history-list");
@@ -309,7 +313,10 @@ function renderHistory(view) {
             fragment.append(row);
             continue;
         }
-        if (event.type === "deal_hole") continue;
+        if (event.type === "deal_hole") {
+            if (replayData) fragment.append(element("li", "history-row", "Сданы ваши закрытые карты"));
+            continue;
+        }
         const row = element("li", "history-row");
         const isHuman = event.seat === 0;
         const avatar = historyAvatar(isHuman);
@@ -340,8 +347,9 @@ async function request(command, fields = {}) {
     busy = true;
     $("error").hidden = true;
     $("retry-button").hidden = true;
-    lockControls();
     const controller = new AbortController();
+    if (command === "replay") loadingReplay = controller;
+    lockControls();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
         const options = { signal: controller.signal, credentials: "same-origin" };
@@ -353,6 +361,7 @@ async function request(command, fields = {}) {
         const query = command === "replay" ? `?${new URLSearchParams({ ...fields, matchId: state.matchId })}` : "";
         const response = await fetch(`/api/${command}${query}`, options);
         const payload = await response.json();
+        if (command === "replay" && controller !== loadingReplay) return;
         if (!response.ok) {
             if (response.status === 409) {
                 $("resume-dialog").close();
@@ -361,6 +370,7 @@ async function request(command, fields = {}) {
                 const latest = await fetch("/api/state", { signal: controller.signal, credentials: "same-origin" });
                 if (latest.ok) { state = await latest.json(); render(); }
             }
+            if (response.status >= 500) state = replayData = range = null;
             throw new Error(payload.error || "Не удалось выполнить действие.");
         }
         if (command === "replay") {
@@ -372,11 +382,12 @@ async function request(command, fields = {}) {
         }
         render();
     } catch (error) {
+        if (command === "replay" && controller !== loadingReplay) return;
         $("error").textContent = error instanceof TypeError || error.name === "AbortError" ? "Нет связи со столом. Проверьте, что сервер запущен, и переподключитесь." : error.message;
         $("error").hidden = false;
         $("retry-button").hidden = false;
         // A timed-out command may have reached the server. Read its state before allowing another.
-        if (error instanceof TypeError || error.name === "AbortError") {
+        if (error instanceof TypeError || error instanceof SyntaxError || error.name === "AbortError") {
             state = null;
             replayData = null;
             range = null;
@@ -384,8 +395,11 @@ async function request(command, fields = {}) {
         }
     } finally {
         clearTimeout(timer);
-        busy = false;
-        lockControls();
+        if (command !== "replay" || loadingReplay === controller) {
+            loadingReplay = null;
+            busy = false;
+            lockControls();
+        }
     }
 }
 
@@ -397,6 +411,12 @@ $("retry-button").addEventListener("click", () => request("state"));
 $("replay-open").addEventListener("click", () => request("replay", { hand: $("hand-select").value }));
 $("replay-exit").addEventListener("click", () => {
     cancelResume();
+    if (!replayData || !state) return;
+    if (loadingReplay) {
+        loadingReplay.abort();
+        loadingReplay = null;
+        busy = false;
+    }
     const refresh = replayData.version !== state.version;
     replayData = null;
     if (refresh) {

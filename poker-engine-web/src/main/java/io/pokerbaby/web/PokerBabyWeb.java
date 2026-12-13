@@ -10,7 +10,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.concurrent.ExecutorService;
@@ -67,7 +69,9 @@ public final class PokerBabyWeb implements AutoCloseable {
                             + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
             String path = exchange.getRequestURI().getPath();
             try {
-                if (path.startsWith("/api/")) {
+                if (!validHost(exchange)) {
+                    json(exchange, 403, Map.of("code", "INVALID_HOST", "error", "Откройте стол по локальному адресу."));
+                } else if (path.startsWith("/api/")) {
                     api(exchange, path);
                 } else {
                     asset(exchange, path);
@@ -80,8 +84,8 @@ public final class PokerBabyWeb implements AutoCloseable {
                 json(exchange, 400, Map.of("code", "INVALID_ACTION", "error", "Недопустимый ход или размер ставки."));
             } catch (IllegalArgumentException exception) {
                 json(exchange, 400, Map.of("code", "INVALID_REQUEST", "error", "Проверьте параметры запроса."));
-            } catch (IllegalStateException exception) {
-                json(exchange, 409, Map.of("code", "STATE_CONFLICT", "error", "Стол изменился. Выберите ход заново."));
+            } catch (RuntimeException exception) {
+                json(exchange, 500, Map.of("code", "INTERNAL_ERROR", "error", "Не удалось открыть стол. Обновите его позже."));
             }
         }
     }
@@ -89,29 +93,28 @@ public final class PokerBabyWeb implements AutoCloseable {
     private void api(HttpExchange exchange, String path) throws IOException {
         boolean reading = path.equals("/api/state") || path.equals("/api/replay");
         if (!reading && !Arrays.asList("/api/new", "/api/next", "/api/action", "/api/resume").contains(path)) {
-            json(exchange, 404, Map.of("error", "Такой команды нет."));
+            json(exchange, 404, Map.of("code", "NOT_FOUND", "error", "Такой команды нет."));
             return;
         }
         String requiredMethod = reading ? "GET" : "POST";
         if (!exchange.getRequestMethod().equals(requiredMethod)) {
             exchange.getResponseHeaders().set("Allow", requiredMethod);
-            json(exchange, 405, Map.of("error", "Метод не поддерживается."));
+            json(exchange, 405, Map.of("code", "METHOD_NOT_ALLOWED", "error", "Метод не поддерживается."));
             return;
         }
         if (!reading && !sameOrigin(exchange)) {
-            json(exchange, 403, Map.of("error", "Откройте стол в локальной вкладке."));
+            json(exchange, 403, Map.of("code", "INVALID_ORIGIN", "error", "Откройте стол по локальному адресу."));
             return;
         }
         Map<String, String> fields = Map.of();
         if (!reading) {
-            String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-            if (contentType == null || !contentType.split(";", 2)[0].equalsIgnoreCase("application/x-www-form-urlencoded")) {
-                json(exchange, 415, Map.of("error", "Ожидаются данные формы."));
+            if (!validFormType(exchange)) {
+                json(exchange, 415, Map.of("code", "UNSUPPORTED_MEDIA", "error", "Ожидается форма в UTF-8."));
                 return;
             }
             byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY + 1);
             if (body.length > MAX_BODY) {
-                json(exchange, 413, Map.of("error", "Слишком большой запрос."));
+                json(exchange, 413, Map.of("code", "BODY_TOO_LARGE", "error", "Слишком большой запрос."));
                 return;
             }
             fields = form(new String(body, StandardCharsets.UTF_8));
@@ -145,23 +148,47 @@ public final class PokerBabyWeb implements AutoCloseable {
         return null;
     }
 
+    private boolean validHost(HttpExchange exchange) {
+        List<String> hosts = exchange.getRequestHeaders().get("Host");
+        if (hosts == null || hosts.size() != 1) return false;
+        String host = hosts.getFirst().toLowerCase(Locale.ROOT);
+        for (String local : List.of("127.0.0.1", "localhost")) {
+            if (host.equals(local + ":" + port()) || port() == 80 && host.equals(local)) return true;
+        }
+        return false;
+    }
+
     private static boolean sameOrigin(HttpExchange exchange) {
-        if ("cross-site".equals(exchange.getRequestHeaders().getFirst("Sec-Fetch-Site"))) {
+        var headers = exchange.getRequestHeaders();
+        if (headers.getOrDefault("Sec-Fetch-Site", List.of()).stream().anyMatch("cross-site"::equalsIgnoreCase)) {
             return false;
         }
-        String origin = exchange.getRequestHeaders().getFirst("Origin");
-        return origin == null || origin.equals("http://" + exchange.getRequestHeaders().getFirst("Host"));
+        List<String> origins = headers.get("Origin");
+        if (origins == null) return true;
+        String expected = "http://" + headers.getFirst("Host");
+        return origins.size() == 1 && origins.getFirst().replaceFirst(":80$", "")
+                .equalsIgnoreCase(expected.replaceFirst(":80$", ""));
+    }
+
+    private static boolean validFormType(HttpExchange exchange) {
+        var types = exchange.getRequestHeaders().get("Content-Type");
+        return types != null && types.size() == 1 && types.getFirst().matches(
+                "(?i)application/x-www-form-urlencoded\\s*(;\\s*charset\\s*=\\s*(utf-8|\"utf-8\")\\s*)?");
+    }
+
+    private static String decode(String encoded) {
+        String value = URLDecoder.decode(encoded, StandardCharsets.UTF_8);
+        if (value.indexOf('\uFFFD') >= 0) throw new IllegalArgumentException("Invalid UTF-8");
+        return value;
     }
 
     private static Map<String, String> form(String body) {
         Map<String, String> fields = new HashMap<>();
-        for (String part : body.split("&")) {
+        for (String part : body.split("&", -1)) {
             String[] pair = part.split("=", 2);
-            if (pair.length == 2) {
-                String key = URLDecoder.decode(pair[0], StandardCharsets.UTF_8);
-                if (fields.putIfAbsent(key, URLDecoder.decode(pair[1], StandardCharsets.UTF_8)) != null) {
-                    throw new IllegalArgumentException("Duplicate field");
-                }
+            if (pair.length != 2 || pair[0].isEmpty()) throw new IllegalArgumentException("Invalid field");
+            if (fields.putIfAbsent(decode(pair[0]), decode(pair[1])) != null) {
+                throw new IllegalArgumentException("Duplicate field");
             }
         }
         return fields;
@@ -170,7 +197,7 @@ public final class PokerBabyWeb implements AutoCloseable {
     private static void asset(HttpExchange exchange, String path) throws IOException {
         if (!exchange.getRequestMethod().equals("GET")) {
             exchange.getResponseHeaders().set("Allow", "GET");
-            json(exchange, 405, Map.of("error", "Метод не поддерживается."));
+            json(exchange, 405, Map.of("code", "METHOD_NOT_ALLOWED", "error", "Метод не поддерживается."));
             return;
         }
         String resource = switch (path) {
@@ -181,7 +208,7 @@ public final class PokerBabyWeb implements AutoCloseable {
             default -> null;
         };
         if (resource == null) {
-            json(exchange, 404, Map.of("error", "Страница не найдена."));
+            json(exchange, 404, Map.of("code", "NOT_FOUND", "error", "Страница не найдена."));
             return;
         }
         String type = switch (resource.substring(resource.lastIndexOf('.'))) {
