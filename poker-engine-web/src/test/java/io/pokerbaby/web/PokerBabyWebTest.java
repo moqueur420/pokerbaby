@@ -188,8 +188,10 @@ class PokerBabyWebTest {
         String local = "localhost:" + app.port();
         assertTrue(rawGet("Host: " + local.toUpperCase(java.util.Locale.ROOT)).contains("200 OK"));
         for (String headers : java.util.List.of("Host: other:" + app.port(), "Host: localhost", "Host: localhost:1",
-                "Host: " + local + "\r\nHost: " + local)) {
-            assertTrue(rawGet(headers).contains("INVALID_HOST"), headers);
+                "X-Test: no-host", "Host: " + local + ", " + local, "Host: " + local + "\r\nHost: " + local)) {
+            String response = rawGet(headers);
+            assertTrue(response.startsWith("HTTP/1.1 403"), response);
+            assertTrue(response.contains("INVALID_HOST"), headers);
         }
         var request = HttpRequest.newBuilder(uri("/api/action")).header("Sec-Fetch-Site", "cross-site")
                 .POST(HttpRequest.BodyPublishers.noBody()).build();

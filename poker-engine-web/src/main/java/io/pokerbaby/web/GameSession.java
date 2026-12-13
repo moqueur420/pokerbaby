@@ -213,11 +213,10 @@ final class GameSession {
         int index = Integer.parseInt(fields.getOrDefault("step", ""));
         SavedHand saved = savedHand(number);
         verifyHand(saved.hand(), handId);
-        ReplayResult replay = cachedReplay(saved, number).replay();
-        if (index < 0 || index >= replay.steps().size()) {
+        if (index < 0 || index > saved.hand().history().events().size()) {
             throw new IllegalArgumentException("Такого шага нет.");
         }
-        HandSnapshot snapshot = replay.steps().get(index).snapshot();
+        HandSnapshot snapshot = cachedReplay(saved, number).replay().steps().get(index).snapshot();
         if (!snapshot.decisionPoint() || snapshot.actingSeat().orElse(-1) != 0
                 || snapshot.holeCards().stream().anyMatch(cards -> cards.size() != 2)) {
             throw new TableConflict("RESUME_UNAVAILABLE", "Продолжить можно только с точки вашего решения.");
