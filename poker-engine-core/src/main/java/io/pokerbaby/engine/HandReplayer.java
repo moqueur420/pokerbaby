@@ -1,12 +1,10 @@
 package io.pokerbaby.engine;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
 
 /** Validates recorded events and reconstructs observable states without inventing a deck. */
 public final class HandReplayer {
@@ -58,7 +56,7 @@ public final class HandReplayer {
         private final List<Card> board = new ArrayList<>();
         private final List<List<Card>> holes = new ArrayList<>(List.of(List.of(), List.of()));
         private final List<Optional<HandRank>> ranks = new ArrayList<>(List.of(Optional.empty(), Optional.empty()));
-        private final Set<Integer> acted = new HashSet<>();
+        private int acted;
         private SeatChips stacks;
         private SeatChips bets = SeatChips.of(0, 0);
         private SeatChips contributions = SeatChips.of(0, 0);
@@ -135,7 +133,7 @@ public final class HandReplayer {
             require(taken.seat() == actor, "Action out of turn");
             LegalActions legal = BettingRules.legal(header.config(), stacks, bets, increment, actor);
             BettingRules.validate(taken.action(), legal);
-            acted.add(actor);
+            acted |= 1 << actor;
             switch (taken.action().type()) {
                 case FOLD -> {
                     folded = true;
@@ -215,7 +213,7 @@ public final class HandReplayer {
             street = next;
             bets = SeatChips.of(0, 0);
             increment = header.config().bigBlind();
-            acted.clear();
+            acted = 0;
             actor = 1 - header.buttonSeat();
             if (runout) {
                 if (board.size() == 5) {
@@ -292,7 +290,7 @@ public final class HandReplayer {
             if (payouts.total() == settledPot) {
                 street = Street.COMPLETE;
                 phase = Phase.COMPLETE;
-                acted.clear();
+                acted = 0;
             }
         }
 
@@ -305,7 +303,7 @@ public final class HandReplayer {
         private HandSnapshot snapshot() {
             boolean decision = phase == Phase.DECISION;
             return new HandSnapshot(new HandHistory(header, events), street, board, holes, stacks, bets, contributions,
-                    decision ? OptionalInt.of(actor) : OptionalInt.empty(), increment, acted, decision, payouts, ranks);
+                    decision ? OptionalInt.of(actor) : OptionalInt.empty(), increment, BettingRules.seats(acted), decision, payouts, ranks);
         }
 
         private static void require(boolean condition, String message) {

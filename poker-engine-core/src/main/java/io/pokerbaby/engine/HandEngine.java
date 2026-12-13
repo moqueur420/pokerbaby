@@ -1,12 +1,10 @@
 package io.pokerbaby.engine;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
 
 import io.pokerbaby.engine.IllegalActionException.Code;
 
@@ -108,7 +106,7 @@ public final class HandEngine {
         BettingRules.validate(action, legal);
         Transition next = new Transition(state);
         next.events.add(new HandEvent.ActionTaken(seat, action));
-        next.actedSeats.add(seat);
+        next.actedSeats |= 1 << seat;
         switch (action.type()) {
             case FOLD -> next.finish(OptionalInt.of(1 - seat), List.of());
             case CHECK -> { }
@@ -139,7 +137,7 @@ public final class HandEngine {
         private final List<HandEvent> events;
         private final List<Card> board;
         private final List<List<Card>> holeCards;
-        private final Set<Integer> actedSeats;
+        private int actedSeats;
         private Deck deck;
         private Street street;
         private SeatChips stacks;
@@ -155,7 +153,6 @@ public final class HandEngine {
             this.events = new ArrayList<>(history.events());
             this.board = new ArrayList<>(5);
             this.holeCards = List.of(new ArrayList<>(2), new ArrayList<>(2));
-            this.actedSeats = new HashSet<>();
             this.deck = deck;
             this.street = Street.PREFLOP;
             this.stacks = header.startingStacks();
@@ -170,7 +167,7 @@ public final class HandEngine {
             this.events = new ArrayList<>(state.history().events());
             this.board = new ArrayList<>(state.board());
             this.holeCards = state.holeCards();
-            this.actedSeats = new HashSet<>(state.actedSeats());
+            this.actedSeats = BettingRules.actedMask(state.actedSeats());
             this.deck = state.deck();
             this.street = state.street();
             this.stacks = state.stacks();
@@ -230,7 +227,7 @@ public final class HandEngine {
             events.add(new HandEvent.DealBoard(street, dealt));
             streetBets = SeatChips.of(0, 0);
             lastRaiseIncrement = header.config().bigBlind();
-            actedSeats.clear();
+            actedSeats = 0;
             actor = 1 - header.buttonSeat();
         }
 
@@ -274,13 +271,13 @@ public final class HandEngine {
             streetBets = SeatChips.of(0, 0);
             street = Street.COMPLETE;
             actor = -1;
-            actedSeats.clear();
+            actedSeats = 0;
         }
 
         private HandState state() {
             return new HandState(street, board, holeCards, stacks, streetBets, contributions,
                     actor < 0 ? OptionalInt.empty() : OptionalInt.of(actor), lastRaiseIncrement,
-                    actedSeats, deck, new HandHistory(header, events), result);
+                    BettingRules.seats(actedSeats), deck, new HandHistory(header, events), result);
         }
     }
 }

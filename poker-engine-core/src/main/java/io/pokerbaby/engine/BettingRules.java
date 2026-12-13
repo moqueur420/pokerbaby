@@ -60,8 +60,19 @@ final class BettingRules {
         return stacks.get(live) == 0 || bets.get(live) >= bets.get(1 - live);
     }
 
-    static boolean roundClosed(SeatChips bets, Set<Integer> acted) {
-        return acted.size() == 2 && bets.get(0) == bets.get(1);
+    private static final java.util.List<Set<Integer>> SEATS = java.util.List.of(
+            Set.of(), Set.of(0), Set.of(1), Set.of(0, 1));
+
+    static int actedMask(Set<Integer> seats) {
+        return (seats.contains(0) ? 1 : 0) | (seats.contains(1) ? 2 : 0);
+    }
+
+    static Set<Integer> seats(int mask) {
+        return SEATS.get(mask);
+    }
+
+    static boolean roundClosed(SeatChips bets, int acted) {
+        return acted == 3 && bets.get(0) == bets.get(1);
     }
 
     static Street nextStreet(Street street) {
