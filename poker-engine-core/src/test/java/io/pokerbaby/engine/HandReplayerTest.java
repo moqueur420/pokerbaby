@@ -271,6 +271,42 @@ class HandReplayerTest {
         assertTrue(HandReplayer.replay(alternate.history()).outcomeVerified());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void originalDeckRestoresAllStreetsFromANonzeroCursor(int button) {
+        Deck original = Deck.shuffled(42).draw().deck();
+        HandState state = HandEngine.start(GameConfig.DEFAULT, new HandMeta("cursor", List.of("a", "b")),
+                SeatChips.of(10000, 10000), button, original);
+        var finalState = passive(state);
+        while (!state.isComplete()) {
+            var snapshot = HandReplayer.replay(state.history()).lastSnapshot();
+            var restored = HandEngine.resumeFromDeck(snapshot, original);
+            assertEquals(state, restored);
+            assertEquals(original.position() + 4 + state.board().size(), restored.deck().position());
+            assertEquals(finalState, passive(restored));
+            var changed = new ArrayList<>(original.remainingCards());
+            java.util.Collections.swap(changed, 0, 1);
+            assertThrows(IllegalArgumentException.class, () -> HandEngine.resumeFromDeck(snapshot, Deck.ordered(changed)));
+            assertThrows(IllegalArgumentException.class, () -> HandEngine.resumeFromDeck(snapshot,
+                    Deck.ordered(original.remainingCards().subList(0, 8))));
+            assertThrows(NullPointerException.class, () -> HandEngine.resumeFromDeck(snapshot, null));
+            state = HandEngine.apply(state, state.actingSeat().orElseThrow(),
+                    HandEngine.legalActions(state).canCheck() ? Action.check() : Action.call());
+        }
+        assertEquals(1, original.position());
+        var complete = HandReplayer.replay(finalState.history()).lastSnapshot();
+        assertThrows(IllegalArgumentException.class, () -> HandEngine.resumeFromDeck(complete, original));
+        assertThrows(NullPointerException.class, () -> HandEngine.resumeFromDeck(null, original));
+    }
+
+    @Test
+    void foldErrorsPointAtTheRefundOrMissingPayment() {
+        var fold = HandEngine.apply(start(42, 10000, 10000, 0), 0, Action.fold()).history();
+        rejectsReplacement(fold, 5, new HandEvent.ReturnUncalled(1, 51));
+        var truncated = new HandHistory(fold.header(), fold.events().subList(0, 6));
+        assertEquals(7, assertThrows(ReplayException.class, () -> HandReplayer.replay(truncated)).eventNumber());
+    }
+
     private static HandState start(long seed, long stack0, long stack1, int button) {
         return HandEngine.start(GameConfig.DEFAULT, new HandMeta("replay-test", List.of("human", "bot")),
                 SeatChips.of(stack0, stack1), button, Deck.shuffled(seed));

@@ -197,11 +197,7 @@ final class GameSession {
                 || snapshot.holeCards().stream().anyMatch(cards -> cards.size() != 2)) {
             throw new TableConflict("RESUME_UNAVAILABLE", "Продолжить можно только с точки вашего решения.");
         }
-        Deck remaining = saved.originalDeck();
-        for (int count = 0; count < 4 + snapshot.board().size(); count++) {
-            remaining = remaining.draw().deck();
-        }
-        HandState restored = HandEngine.resume(snapshot, remaining);
+        HandState restored = HandEngine.resumeFromDeck(snapshot, saved.originalDeck());
         match = saved.matchAtStart();
         matchAtStart = saved.matchAtStart();
         originalDeck = saved.originalDeck();

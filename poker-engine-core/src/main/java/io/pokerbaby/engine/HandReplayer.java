@@ -52,21 +52,12 @@ public final class HandReplayer {
 
     private enum Phase { SMALL_BLIND, BIG_BLIND, HOLES, DECISION, REFUND, BOARD, SHOWDOWN, PAYOUT, COMPLETE }
 
-    private static final class Cursor {
-        private final HandHistory.Header header;
-        private EventLog events = EventLog.EMPTY;
-        private final List<Card> board = new ArrayList<>();
+    private static final class Cursor extends HandMachine {
         private final List<List<Card>> holes = new ArrayList<>(List.of(List.of(), List.of()));
         private final List<Optional<HandRank>> ranks = new ArrayList<>(List.of(Optional.empty(), Optional.empty()));
-        private int acted;
-        private SeatChips stacks;
-        private SeatChips bets = SeatChips.of(0, 0);
-        private SeatChips contributions = SeatChips.of(0, 0);
         private SeatChips payouts = SeatChips.of(0, 0);
         private SeatChips expectedPayouts;
         private long settledPot;
-        private long increment;
-        private int actor;
         private int nextHole;
         private int nextShowdown;
         private int nextPayout;
@@ -74,14 +65,10 @@ public final class HandReplayer {
         private boolean runout;
         private boolean folded;
         private boolean showdown;
-        private Street street = Street.PREFLOP;
         private Phase phase = Phase.SMALL_BLIND;
 
         private Cursor(HandHistory.Header header) {
-            this.header = header;
-            stacks = header.startingStacks();
-            actor = header.buttonSeat();
-            increment = header.config().bigBlind();
+            super(header);
         }
 
         private void apply(HandEvent event) {
@@ -90,9 +77,7 @@ public final class HandReplayer {
                     require(event instanceof HandEvent.PostBlind, "Expected blind");
                     HandEvent.PostBlind blind = (HandEvent.PostBlind) event;
                     int seat = phase == Phase.SMALL_BLIND ? header.buttonSeat() : 1 - header.buttonSeat();
-                    long requested = phase == Phase.SMALL_BLIND ? header.config().smallBlind() : header.config().bigBlind();
-                    require(blind.seat() == seat && blind.amount() == Math.min(requested, stacks.get(seat)), "Incorrect blind");
-                    commit(seat, blind.amount());
+                    require(blind.seat() == seat && blind.amount() == blind(seat), "Incorrect blind");
                     phase = phase == Phase.SMALL_BLIND ? Phase.BIG_BLIND : Phase.HOLES;
                 }
                 case HOLES -> {
@@ -133,24 +118,10 @@ public final class HandReplayer {
             require(event instanceof HandEvent.ActionTaken, "Expected player action");
             HandEvent.ActionTaken taken = (HandEvent.ActionTaken) event;
             require(taken.seat() == actor, "Action out of turn");
-            LegalActions legal = BettingRules.legal(header.config(), stacks, bets, increment, actor);
-            BettingRules.validate(taken.action(), legal);
-            acted |= 1 << actor;
-            switch (taken.action().type()) {
-                case FOLD -> {
-                    folded = true;
-                    winner = 1 - actor;
-                }
-                case CHECK -> { }
-                case CALL -> commit(actor, legal.callAmount());
-                case BET, RAISE -> {
-                    long to = taken.action().to().orElseThrow();
-                    increment = Math.max(increment, Math.subtractExact(to, bets.get(1 - actor)));
-                    commit(actor, Math.subtractExact(to, bets.get(actor)));
-                }
-            }
-            actor = 1 - actor;
-            if (folded) {
+            act(taken.action());
+            if (taken.action().type() == ActionType.FOLD) {
+                folded = true;
+                winner = actor;
                 refundOrContinue();
             } else {
                 advance();
@@ -158,20 +129,14 @@ public final class HandReplayer {
         }
 
         private void advance() {
-            if (BettingRules.runout(stacks, bets)) {
-                runout = true;
-                refundOrContinue();
-            } else if (stacks.get(0) == 0 || stacks.get(1) == 0) {
-                actor = stacks.get(0) == 0 ? 1 : 0;
-                phase = Phase.DECISION;
-            } else if (BettingRules.roundClosed(bets, acted)) {
-                if (street == Street.RIVER) {
-                    beginShowdown();
-                } else {
-                    phase = Phase.BOARD;
+            switch (next()) {
+                case RUNOUT -> {
+                    runout = true;
+                    refundOrContinue();
                 }
-            } else {
-                phase = Phase.DECISION;
+                case DECISION -> phase = Phase.DECISION;
+                case BOARD -> phase = Phase.BOARD;
+                case SHOWDOWN -> beginShowdown();
             }
         }
 
@@ -185,13 +150,7 @@ public final class HandReplayer {
 
         private void refund(HandEvent event) {
             require(event instanceof HandEvent.ReturnUncalled, "Expected uncalled-chip refund");
-            HandEvent.ReturnUncalled returned = (HandEvent.ReturnUncalled) event;
-            int seat = contributions.get(0) > contributions.get(1) ? 0 : 1;
-            long amount = Math.subtractExact(contributions.get(seat), contributions.get(1 - seat));
-            require(returned.seat() == seat && returned.amount() == amount, "Incorrect uncalled-chip refund");
-            stacks = stacks.with(seat, Math.addExact(stacks.get(seat), amount));
-            bets = bets.with(seat, Math.subtractExact(bets.get(seat), amount));
-            contributions = contributions.with(seat, Math.subtractExact(contributions.get(seat), amount));
+            require(event.equals(refundExcess()), "Incorrect uncalled-chip refund");
             afterRefund();
         }
 
@@ -211,12 +170,7 @@ public final class HandReplayer {
             Street next = BettingRules.nextStreet(street);
             require(dealt.street() == next, "Incorrect community-card street");
             Checks.disjointCards(board, holes.get(0), holes.get(1), dealt.cards());
-            board.addAll(dealt.cards());
-            street = next;
-            bets = SeatChips.of(0, 0);
-            increment = header.config().bigBlind();
-            acted = 0;
-            actor = 1 - header.buttonSeat();
+            openStreet(next, dealt.cards());
             if (runout) {
                 if (board.size() == 5) {
                     beginShowdown();
@@ -237,9 +191,7 @@ public final class HandReplayer {
             HandEvent.Showdown shown = (HandEvent.Showdown) event;
             require(shown.seat() == nextShowdown, "Showdown seats out of order");
             learn(shown.seat(), shown.cards());
-            List<Card> available = new ArrayList<>(board);
-            available.addAll(shown.cards());
-            HandRank rank = HandEvaluator.evaluate(available);
+            HandRank rank = evaluate(shown.cards());
             require(rank.category() == shown.category(), "Incorrect showdown category");
             ranks.set(shown.seat(), Optional.of(rank));
             nextShowdown++;
@@ -260,9 +212,8 @@ public final class HandReplayer {
             if (folded) {
                 expectedPayouts = HandResult.splitPot(settledPot, OptionalInt.of(winner), header.buttonSeat());
             } else if (ranks.stream().allMatch(Optional::isPresent)) {
-                int comparison = ranks.get(0).orElseThrow().compareTo(ranks.get(1).orElseThrow());
-                expectedPayouts = HandResult.splitPot(settledPot, comparison == 0 ? OptionalInt.empty()
-                        : OptionalInt.of(comparison > 0 ? 0 : 1), header.buttonSeat());
+                expectedPayouts = HandResult.splitPot(settledPot,
+                        winner(ranks.get(0).orElseThrow(), ranks.get(1).orElseThrow()), header.buttonSeat());
             }
         }
 
@@ -279,27 +230,10 @@ public final class HandReplayer {
                 nextPayout++;
             }
             require(paid.seat() == nextPayout && paid.amount() == expectedPayouts.get(nextPayout), "Incorrect payout");
-            stacks = stacks.with(paid.seat(), Math.addExact(stacks.get(paid.seat()), paid.amount()));
+            pay(paid.seat(), paid.amount());
             payouts = payouts.with(paid.seat(), paid.amount());
-            long remaining = paid.amount();
-            for (int seat = 0; seat < 2; seat++) {
-                long taken = Math.min(remaining, contributions.get(seat));
-                contributions = contributions.with(seat, Math.subtractExact(contributions.get(seat), taken));
-                bets = bets.with(seat, Math.min(bets.get(seat), contributions.get(seat)));
-                remaining = Math.subtractExact(remaining, taken);
-            }
             nextPayout++;
-            if (payouts.total() == settledPot) {
-                street = Street.COMPLETE;
-                phase = Phase.COMPLETE;
-                acted = 0;
-            }
-        }
-
-        private void commit(int seat, long amount) {
-            stacks = stacks.with(seat, Math.subtractExact(stacks.get(seat), amount));
-            bets = bets.with(seat, Math.addExact(bets.get(seat), amount));
-            contributions = contributions.with(seat, Math.addExact(contributions.get(seat), amount));
+            if (street == Street.COMPLETE) phase = Phase.COMPLETE;
         }
 
         private HandSnapshot snapshot() {

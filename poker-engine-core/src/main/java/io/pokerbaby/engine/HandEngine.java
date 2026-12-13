@@ -29,8 +29,8 @@ public final class HandEngine {
         HandHistory history = HandHistory.empty(config, meta, stacks, buttonSeat);
         Objects.requireNonNull(deck, "deck").requireRemaining(9);
         Transition next = new Transition(history, deck);
-        next.postBlind(buttonSeat, config.smallBlind());
-        next.postBlind(1 - buttonSeat, config.bigBlind());
+        next.postBlind(buttonSeat);
+        next.postBlind(1 - buttonSeat);
         for (int round = 0; round < 2; round++) {
             next.holeCards.get(1 - buttonSeat).add(next.draw());
             next.holeCards.get(buttonSeat).add(next.draw());
@@ -68,6 +68,12 @@ public final class HandEngine {
     public static HandState resume(HandSnapshot snapshot, Deck remainingDeck) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(remainingDeck, "remainingDeck");
+        verifySnapshot(snapshot);
+        return restored(snapshot, remainingDeck);
+    }
+
+    private static void verifySnapshot(HandSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
         if (!snapshot.decisionPoint() || snapshot.isComplete()
                 || snapshot.holeCards().stream().anyMatch(cards -> cards.size() != 2)) {
             throw new IllegalArgumentException("Resume requires a decision and both known hands");
@@ -76,6 +82,37 @@ public final class HandEngine {
         if (!verified.equals(snapshot)) {
             throw new IllegalArgumentException("Snapshot disagrees with its history prefix");
         }
+    }
+
+    /**
+     * Restores a decision after verifying the exact deal against the original deck.
+     * @param snapshot decision with both private hands known
+     * @param originalDeck deck at its original start position, possibly nonzero
+     * @return the restored full state with the correct cursor
+     * @throws IllegalArgumentException if the snapshot or deck is inconsistent
+     * @throws NullPointerException if either argument is null
+     */
+    public static HandState resumeFromDeck(HandSnapshot snapshot, Deck originalDeck) {
+        Objects.requireNonNull(originalDeck, "originalDeck");
+        verifySnapshot(snapshot);
+        int button = snapshot.history().header().buttonSeat();
+        Deck remaining = originalDeck;
+        for (int round = 0; round < 2; round++) {
+            remaining = verifyDraw(remaining, snapshot.holeCards().get(1 - button).get(round));
+            remaining = verifyDraw(remaining, snapshot.holeCards().get(button).get(round));
+        }
+        for (Card card : snapshot.board()) remaining = verifyDraw(remaining, card);
+        return restored(snapshot, remaining);
+    }
+
+    private static Deck verifyDraw(Deck deck, Card expected) {
+        deck.requireRemaining(1);
+        var draw = deck.draw();
+        if (!draw.card().equals(expected)) throw new IllegalArgumentException("Original deck disagrees with deal");
+        return draw.deck();
+    }
+
+    private static HandState restored(HandSnapshot snapshot, Deck remainingDeck) {
         remainingDeck.requireRemaining(5 - snapshot.board().size());
         return new HandState(snapshot.street(), snapshot.board(), snapshot.holeCards(), snapshot.stacks(),
                 snapshot.streetBets(), snapshot.contributions(), snapshot.actingSeat(), snapshot.lastRaiseIncrement(),
@@ -102,26 +139,12 @@ public final class HandEngine {
         if (state.actingSeat().orElseThrow() != seat) {
             throw rejected(Code.NOT_YOUR_TURN, "The other player must act");
         }
-        LegalActions legal = legalActions(state);
-        BettingRules.validate(action, legal);
         Transition next = new Transition(state);
+        next.act(action);
         next.events = next.events.append(new HandEvent.ActionTaken(seat, action));
-        next.actedSeats |= 1 << seat;
-        switch (action.type()) {
-            case FOLD -> next.finish(OptionalInt.of(1 - seat), List.of());
-            case CHECK -> { }
-            case CALL -> next.commit(seat, legal.callAmount());
-            case BET, RAISE -> {
-                long to = action.to().orElseThrow();
-                long increment = Math.subtractExact(to, next.streetBets.get(1 - seat));
-                if (increment >= next.lastRaiseIncrement) {
-                    next.lastRaiseIncrement = increment;
-                }
-                next.commit(seat, Math.subtractExact(to, next.streetBets.get(seat)));
-            }
-        }
-        if (next.result.isEmpty()) {
-            next.actor = 1 - seat;
+        if (action.type() == ActionType.FOLD) {
+            next.finish(OptionalInt.of(next.actor), List.of());
+        } else {
             next.advance();
         }
         return next.state();
@@ -132,61 +155,26 @@ public final class HandEngine {
     }
 
     // Mutable work is local to one invocation and never escapes. Only state() publishes it.
-    private static final class Transition {
-        private final HandHistory.Header header;
-        private EventLog events;
-        private final List<Card> board;
+    private static final class Transition extends HandMachine {
         private final List<List<Card>> holeCards;
-        private int actedSeats;
         private Deck deck;
-        private Street street;
-        private SeatChips stacks;
-        private SeatChips streetBets;
-        private SeatChips contributions;
         private SeatChips returnedChips = SeatChips.of(0, 0);
-        private int actor;
-        private long lastRaiseIncrement;
         private Optional<HandResult> result = Optional.empty();
 
         private Transition(HandHistory history, Deck deck) {
-            this.header = history.header();
-            this.events = history.log();
-            this.board = new ArrayList<>(5);
+            super(history.header());
             this.holeCards = List.of(new ArrayList<>(2), new ArrayList<>(2));
             this.deck = deck;
-            this.street = Street.PREFLOP;
-            this.stacks = header.startingStacks();
-            this.streetBets = SeatChips.of(0, 0);
-            this.contributions = SeatChips.of(0, 0);
-            this.actor = header.buttonSeat();
-            this.lastRaiseIncrement = header.config().bigBlind();
         }
 
         private Transition(HandState state) {
-            this.header = state.history().header();
-            this.events = state.history().log();
-            this.board = new ArrayList<>(state.board());
+            super(state);
             this.holeCards = state.holeCards();
-            this.actedSeats = BettingRules.actedMask(state.actedSeats());
             this.deck = state.deck();
-            this.street = state.street();
-            this.stacks = state.stacks();
-            this.streetBets = state.streetBets();
-            this.contributions = state.contributions();
-            this.actor = state.actingSeat().orElseThrow();
-            this.lastRaiseIncrement = state.lastRaiseIncrement();
         }
 
-        private void postBlind(int seat, long requested) {
-            long amount = Math.min(requested, stacks.get(seat));
-            commit(seat, amount);
-            events = events.append(new HandEvent.PostBlind(seat, amount));
-        }
-
-        private void commit(int seat, long amount) {
-            stacks = stacks.with(seat, Math.subtractExact(stacks.get(seat), amount));
-            streetBets = streetBets.with(seat, Math.addExact(streetBets.get(seat), amount));
-            contributions = contributions.with(seat, Math.addExact(contributions.get(seat), amount));
+        private void postBlind(int seat) {
+            events = events.append(new HandEvent.PostBlind(seat, blind(seat)));
         }
 
         private Card draw() {
@@ -196,88 +184,65 @@ public final class HandEngine {
         }
 
         private void advance() {
-            if (stacks.get(0) == 0 || stacks.get(1) == 0) {
-                int live = stacks.get(0) == 0 ? 1 : 0;
-                if (BettingRules.runout(stacks, streetBets)) {
+            switch (next()) {
+                case DECISION -> { }
+                case BOARD -> dealNextStreet();
+                case SHOWDOWN -> showdown();
+                case RUNOUT -> {
                     returnUncalled();
-                    while (board.size() < 5) {
-                        dealNextStreet();
-                    }
+                    while (board.size() < 5) dealNextStreet();
                     showdown();
-                } else {
-                    actor = live;
-                }
-            } else if (BettingRules.roundClosed(streetBets, actedSeats)) {
-                if (street == Street.RIVER) {
-                    showdown();
-                } else {
-                    dealNextStreet();
                 }
             }
         }
 
         private void dealNextStreet() {
-            street = BettingRules.nextStreet(street);
-            int count = street == Street.FLOP ? 3 : 1;
+            Street next = BettingRules.nextStreet(street);
+            int count = next == Street.FLOP ? 3 : 1;
             List<Card> dealt = new ArrayList<>(count);
             for (int index = 0; index < count; index++) {
                 dealt.add(draw());
             }
-            board.addAll(dealt);
+            openStreet(next, dealt);
             events = events.append(new HandEvent.DealBoard(street, dealt));
-            streetBets = SeatChips.of(0, 0);
-            lastRaiseIncrement = header.config().bigBlind();
-            actedSeats = 0;
-            actor = 1 - header.buttonSeat();
         }
 
         private void returnUncalled() {
-            int seat = contributions.get(0) > contributions.get(1) ? 0 : 1;
-            long amount = Math.subtractExact(contributions.get(seat), contributions.get(1 - seat));
-            if (amount > 0) {
-                stacks = stacks.with(seat, Math.addExact(stacks.get(seat), amount));
-                streetBets = streetBets.with(seat, Math.subtractExact(streetBets.get(seat), amount));
-                contributions = contributions.with(seat, Math.subtractExact(contributions.get(seat), amount));
-                returnedChips = returnedChips.with(seat, Math.addExact(returnedChips.get(seat), amount));
-                events = events.append(new HandEvent.ReturnUncalled(seat, amount));
+            var refund = refundExcess();
+            if (refund != null) {
+                returnedChips = returnedChips.with(refund.seat(), refund.amount());
+                events = events.append(refund);
             }
         }
 
         private void showdown() {
             List<HandRank> ranks = new ArrayList<>(2);
             for (int seat = 0; seat < 2; seat++) {
-                List<Card> available = new ArrayList<>(holeCards.get(seat));
-                available.addAll(board);
-                HandRank rank = HandEvaluator.evaluate(available);
+                HandRank rank = evaluate(holeCards.get(seat));
                 ranks.add(rank);
                 events = events.append(new HandEvent.Showdown(seat, holeCards.get(seat), rank.category()));
             }
-            int comparison = ranks.get(0).compareTo(ranks.get(1));
-            finish(comparison == 0 ? OptionalInt.empty() : OptionalInt.of(comparison > 0 ? 0 : 1), ranks);
+            finish(winner(ranks.get(0), ranks.get(1)), ranks);
         }
 
         private void finish(OptionalInt winner, List<HandRank> ranks) {
             returnUncalled();
+            SeatChips settled = contributions;
             SeatChips payouts = HandResult.splitPot(contributions.total(), winner, header.buttonSeat());
             for (int seat = 0; seat < 2; seat++) {
                 long payout = payouts.get(seat);
                 if (payout > 0) {
-                    stacks = stacks.with(seat, Math.addExact(stacks.get(seat), payout));
+                    pay(seat, payout);
                     events = events.append(new HandEvent.Payout(seat, payout));
                 }
             }
-            result = Optional.of(new HandResult(header, winner, contributions, returnedChips, payouts, stacks, ranks));
-            contributions = SeatChips.of(0, 0);
-            streetBets = SeatChips.of(0, 0);
-            street = Street.COMPLETE;
-            actor = -1;
-            actedSeats = 0;
+            result = Optional.of(new HandResult(header, winner, settled, returnedChips, payouts, stacks, ranks));
         }
 
         private HandState state() {
-            return new HandState(street, board, holeCards, stacks, streetBets, contributions,
-                    actor < 0 ? OptionalInt.empty() : OptionalInt.of(actor), lastRaiseIncrement,
-                    BettingRules.seats(actedSeats), deck, new HandHistory(header, events), result);
+            return new HandState(street, board, holeCards, stacks, bets, contributions,
+                    actor < 0 ? OptionalInt.empty() : OptionalInt.of(actor), increment,
+                    BettingRules.seats(acted), deck, new HandHistory(header, events), result);
         }
     }
 }
