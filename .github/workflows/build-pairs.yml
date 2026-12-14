@@ -1,5 +1,8 @@
 name: Paired build measurements
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/p01-build-pairs]
 permissions:
   contents: read
 
