@@ -1,0 +1,22 @@
+revision	run	suite_start_utc	class	display_name	test_seconds	result
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:41.094Z	io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion	5.647	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:46.770Z	io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger	0.969	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:47.742Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle	0.122	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:47.742Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle	0.736	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:47.742Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals	1.731	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:50.339Z	io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories	0.033	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-1	2026-12-14T12:06:50.375Z	io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds	0.816	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:17.969Z	io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion	6.633	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:24.633Z	io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger	0.979	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:25.615Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle	0.138	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:25.615Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle	0.829	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:25.615Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals	1.825	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:28.414Z	io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories	0.03	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	slow-2	2026-12-14T12:07:28.447Z	io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds	0.896	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:38.769Z	io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion	2.339	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:41.121Z	io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger	0.451	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:41.574Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle	0.061	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:41.574Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle	0.217	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:41.574Z	io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals	0.536	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:42.392Z	io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories	0.012	PASS
+80856a0feffc20b4585ed9c93e9f7bbd325e0ee1	github-51-ubuntu	2026-12-14T12:20:42.404Z	io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds	0.257	PASS

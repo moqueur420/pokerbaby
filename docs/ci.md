@@ -120,18 +120,18 @@ $taskJdk21 = 'C:\path\to\installed-jdk-21'
 & "$taskJdk21\bin\java.exe" -jar gradle/wrapper/gradle-wrapper.jar build --no-daemon --offline --no-build-cache --rerun-tasks "-Dorg.gradle.java.installations.paths=$taskJdk21" -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false
 ```
 
-Исходное время CI взято из [сборки main до изменений](https://github.com/moqueur420/pokerbaby/actions/runs/43542001513):
+Исходное время CI взято из [сборки main до изменений](https://github.com/moqueur420/pokerbaby/actions/runs/43542001513).
+Время проверки `80856a0` приведено по [ручному запуску № 51](https://github.com/moqueur420/pokerbaby/actions/runs/49284754607).
 
-| Job | До: весь job | До: шаг Gradle | После |
+| ОС | До, всё задание | До, шаг Gradle | 80856a0, задание / шаг Gradle |
 | --- | ---: | ---: | --- |
-| Ubuntu | 25 с | 14 с | Проверить после отправки PR |
-| Windows | 44 с | 21 с | Проверить после отправки PR |
+| Ubuntu | 25 с | 14 с | 58 с / 43 с |
+| Windows | 44 с | 21 с | 85 с / 67 с |
 
 [Локальные парные замеры Windows](performance.md#локальные-пары-windows)
 на двух исторических версиях дали 1,18× в повторной серии без кеша.
-Для приёмки в GitHub Actions нужны отдельные измерения на обеих ОС.
-
-После публикации требуется записать время новых jobs и проверить критерий
-сокращения времени `build` не менее чем вдвое. После слияния в `main` также
-проверяется успешный запуск нового job `slow`. До этого эти два критерия
-удалённой приёмки остаются открытыми.
+Отдельные [парные замеры GitHub Actions](p0-1.md#парные-сборки) с одинаковым
+состоянием кеша показали 1,29× на Ubuntu и 1,21× на Windows без кеша
+результатов. Цель 2× не достигнута. Принудительный запуск `slow` на
+`80856a0` прошёл. Проверка автоматического запуска после слияния в `main`
+остаётся отдельным этапом.
