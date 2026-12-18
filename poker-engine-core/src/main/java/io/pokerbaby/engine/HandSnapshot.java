@@ -114,8 +114,7 @@ public record HandSnapshot(HandHistory history, Street street, List<Card> board,
     public HandSnapshot forPlayer(int seat) {
         Checks.seat(seat);
         int opponent = 1 - seat;
-        boolean revealed = history.events().stream()
-                .anyMatch(event -> event instanceof HandEvent.Showdown shown && shown.seat() == opponent);
+        boolean revealed = history.log().revealed(opponent);
         List<List<Card>> visible = List.of(seat == 0 || revealed ? holeCards.get(0) : List.of(),
                 seat == 1 || revealed ? holeCards.get(1) : List.of());
         List<Optional<HandRank>> visibleRanks = List.of(seat == 0 || revealed ? ranks.get(0) : Optional.empty(),

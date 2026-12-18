@@ -1,0 +1,7 @@
+io.pokerbaby.engine.EngineFuzzTest	Optimization stage 0: 50000 seeded hands, replay and every decision resumed to completion
+io.pokerbaby.engine.HandEngineSimulationTest	С-2—С-8, Д-1—Д-5, Р-1—Р-3: 20000 seeded hands, private decisions and independent chip ledger
+io.pokerbaby.engine.HandEvaluatorVerificationTest	О-2, §8.1: enumerate all 2598960 five-card hands and match exact category totals
+io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4, §8.1: 50000 seven-card hands match an independent 21-subset oracle
+io.pokerbaby.engine.HandEvaluatorVerificationTest	О-1, О-4: 10000 six-card hands match an independent six-subset oracle
+io.pokerbaby.engine.MatchStateTest	М-1—М-3, Н-1: 100 seeded matches finish, conserve chips and repeat with identical histories
+io.pokerbaby.engine.ShuffleTest	К-6, К-7, §8.4: 2.4 million shuffles meet all 24 frequency bounds

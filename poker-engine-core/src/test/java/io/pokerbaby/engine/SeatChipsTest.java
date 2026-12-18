@@ -13,6 +13,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SeatChipsTest {
     @Test
+    void primitiveUpdatesPreserveListSemanticsAndAllSeatMasks() {
+        var pair = SeatChips.of(10000, 20000);
+        assertEquals("[10000, 20000]", pair.toString());
+        assertEquals(pair.values().hashCode(), pair.hashCode());
+        var large = pair.with(0, SeatChips.MAX_TOTAL - 20000);
+        assertEquals(large.values().hashCode(), large.hashCode());
+        assertThrows(IllegalArgumentException.class, () -> large.with(1, Long.MAX_VALUE));
+        assertEquals(SeatChips.MAX_TOTAL, large.total());
+        for (int mask = 0; mask <= 3; mask++) {
+            var seats = BettingRules.seats(mask);
+            assertEquals(mask, BettingRules.actedMask(seats));
+            assertThrows(UnsupportedOperationException.class, () -> seats.add(0));
+            assertEquals(mask == 3, BettingRules.roundClosed(SeatChips.of(100, 100), mask));
+        }
+    }
+
+    @Test
     @DisplayName("П-2, П-3: current balances include zero and preserve exact long totals")
     void representsBalancesAndTheirSum() {
         SeatChips chips = SeatChips.of(0, 2_000_000_000_000L);

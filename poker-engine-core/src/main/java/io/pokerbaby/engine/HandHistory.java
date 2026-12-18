@@ -1,6 +1,5 @@
 package io.pokerbaby.engine;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -21,7 +20,7 @@ public record HandHistory(Header header, List<HandEvent> events) {
      */
     public HandHistory {
         Objects.requireNonNull(header, "header");
-        events = List.copyOf(events);
+        events = EventLog.copyOf(events);
     }
 
     /**
@@ -42,10 +41,11 @@ public record HandHistory(Header header, List<HandEvent> events) {
      * @return the extended history
      */
     public HandHistory append(HandEvent event) {
-        Objects.requireNonNull(event, "event");
-        List<HandEvent> updated = new ArrayList<>(events);
-        updated.add(event);
-        return new HandHistory(header, updated);
+        return new HandHistory(header, log().append(event));
+    }
+
+    EventLog log() {
+        return (EventLog) events;
     }
 
     /**
@@ -56,9 +56,7 @@ public record HandHistory(Header header, List<HandEvent> events) {
      */
     public HandHistory forPlayer(int seat) {
         Checks.seat(seat);
-        return new HandHistory(header, events.stream()
-                .filter(event -> !(event instanceof HandEvent.DealHole hole) || hole.seat() == seat)
-                .toList());
+        return new HandHistory(header, log().forPlayer(seat));
     }
 
     /**

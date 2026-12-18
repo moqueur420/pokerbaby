@@ -7,6 +7,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +54,7 @@ class PokerBabyWebTest {
         assertEquals(200, first.statusCode());
         assertTrue(first.headers().firstValue("Set-Cookie").orElseThrow().contains("HttpOnly; SameSite=Strict"));
         assertTrue(first.body().contains("\"opponentCards\":[]"));
-        assertEquals(200, post("/api/action", "version=0&type=FOLD").statusCode());
+        assertEquals(200, post("/api/action", target(first) + "&version=0&type=FOLD").statusCode());
         assertTrue(get("/api/state").body().contains("\"complete\":true"));
         try (HttpClient other = HttpClient.newHttpClient()) {
             HttpResponse<String> separate = other.send(HttpRequest.newBuilder(uri("/api/state")).GET().build(), HttpResponse.BodyHandlers.ofString());
@@ -63,12 +66,12 @@ class PokerBabyWebTest {
 
     @Test
     void rejectsIllegalStaleAndCrossOriginCommands() throws Exception {
-        get("/api/state");
-        assertEquals(400, post("/api/action", "version=0&type=RAISE&to=199").statusCode());
-        assertEquals(400, post("/api/action", "version=0&type=CHECK").statusCode());
+        String ids = target(get("/api/state")) + "&";
+        assertEquals(400, post("/api/action", ids + "version=0&type=RAISE&to=199").statusCode());
+        assertEquals(400, post("/api/action", ids + "version=0&type=CHECK").statusCode());
         assertTrue(get("/api/state").body().contains("\"version\":0"));
-        assertEquals(200, post("/api/action", "version=0&type=FOLD").statusCode());
-        assertEquals(409, post("/api/action", "version=0&type=FOLD").statusCode());
+        assertEquals(200, post("/api/action", ids + "version=0&type=FOLD").statusCode());
+        assertEquals(409, post("/api/action", ids + "version=0&type=FOLD").statusCode());
         HttpRequest foreign = HttpRequest.newBuilder(uri("/api/new"))
                 .header("Origin", "https://example.org")
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -91,23 +94,236 @@ class PokerBabyWebTest {
 
     @Test
     void replayAndResumeWorkThroughTheHttpApi() throws Exception {
-        get("/api/state");
-        assertEquals(200, post("/api/action", "version=0&type=FOLD").statusCode());
-        assertEquals(200, post("/api/next", "version=1").statusCode());
-        HttpResponse<String> replay = get("/api/replay?hand=1");
+        String ids = target(get("/api/state")) + "&";
+        assertEquals(200, post("/api/action", ids + "version=0&type=FOLD").statusCode());
+        assertEquals(200, post("/api/next", ids + "version=1").statusCode());
+        String query = "/api/replay?" + ids.substring(0, ids.indexOf('&')) + "&hand=";
+        assertEquals(409, get("/api/replay?matchId=other&hand=1").statusCode());
+        HttpResponse<String> replay = get(query + "1");
+        assertEquals(ids, target(replay) + "&");
         assertEquals(200, replay.statusCode());
         assertTrue(replay.body().contains("\"canResume\":true"));
         assertFalse(replay.body().contains("\"cards\":[\"4d\",\"Th\"]"));
-        assertEquals(409, post("/api/resume", "version=2&hand=1&step=0").statusCode());
-        HttpResponse<String> resumed = post("/api/resume", "version=2&hand=1&step=4");
+        assertEquals(409, post("/api/resume", ids + "version=2&hand=1&step=0").statusCode());
+        var wrong = post("/api/resume", ids.replace("handId=", "handId=x") + "version=2&hand=1&step=4");
+        assertEquals(409, wrong.statusCode());
+        assertTrue(wrong.body().contains("HAND_CHANGED"));
+        HttpResponse<String> resumed = post("/api/resume", ids + "version=2&hand=1&step=4");
         assertEquals(200, resumed.statusCode());
         assertTrue(resumed.body().contains("\"handNumber\":1"));
         assertTrue(resumed.body().contains("\"complete\":false"));
-        assertEquals(409, post("/api/resume", "version=2&hand=1&step=4").statusCode());
+        assertEquals(409, post("/api/resume", ids + "version=2&hand=1&step=4").statusCode());
         assertEquals(405, get("/api/resume").statusCode());
         assertEquals(405, post("/api/replay?hand=1", "").statusCode());
         assertEquals(400, get("/api/replay?hand=x").statusCode());
-        assertEquals(409, get("/api/replay?hand=999").statusCode());
+        assertEquals(409, get(query + "999").statusCode());
+    }
+
+    @Test
+    void restartAndReplacementCookieNeverRedirectACommand() throws Exception {
+        String fold = target(get("/api/state")) + "&version=0&type=FOLD";
+        app.close();
+        app = new PokerBabyWeb(0);
+        for (var response : java.util.List.of(post("/api/action", fold), get("/api/replay?hand=1"))) {
+            assertEquals(409, response.statusCode());
+            assertTrue(response.body().contains("SESSION_LOST"));
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        }
+        String current = get("/api/state").body();
+        var stale = post("/api/action", fold);
+        assertEquals(409, stale.statusCode());
+        assertTrue(stale.body().contains("MATCH_CHANGED"));
+        assertEquals(current, get("/api/state").body());
+    }
+
+    @Test
+    void concurrentFoldsSettleOnlyOnce() throws Exception {
+        String fold = target(get("/api/state")) + "&version=0&type=FOLD";
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.Callable<HttpResponse<String>> send = () -> {
+                barrier.await();
+                return post("/api/action", fold);
+            };
+            var first = pool.submit(send);
+            var second = pool.submit(send);
+            var responses = java.util.List.of(first.get(), second.get());
+            assertEquals(1, responses.stream().filter(r -> r.statusCode() == 200).count());
+            assertEquals(1, responses.stream().filter(r -> r.statusCode() == 409
+                    && r.body().contains("STALE_VERSION")).count());
+        }
+        String settled = get("/api/state").body();
+        assertTrue(settled.contains("\"stacks\":[9950,10050]"));
+        assertTrue(settled.contains("\"version\":1"));
+    }
+
+    private static String target(HttpResponse<String> response) {
+        return "matchId=" + id(response, "matchId") + "&handId=" + id(response, "handId");
+    }
+
+    private static String id(HttpResponse<String> response, String name) {
+        var matcher = Pattern.compile("\"" + name + "\":\"([^\"]+)\"").matcher(response.body());
+        assertTrue(matcher.find(), name);
+        return matcher.group(1);
+    }
+
+    @Test
+    void fullStoreKeepsExistingTableAndRejectsOtherClientsWithoutCookie() throws Exception {
+        app.close();
+        app = new PokerBabyWeb(0, new SessionStore.Settings(1, Duration.ofMinutes(30), Duration.ofMinutes(1)),
+                java.time.Clock.systemUTC(), () -> new GameSession(new java.util.Random(42), new java.util.Random(7)));
+        var first = get("/api/state");
+        assertTrue(first.body().contains("\"holeCards\":[\"2s\",\"Jh\"]"));
+        try (var other = HttpClient.newHttpClient()) {
+            var response = other.send(HttpRequest.newBuilder(uri("/api/state")).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, response.statusCode());
+            assertTrue(response.body().contains("SESSION_LIMIT"));
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        }
+        assertEquals(first.body(), get("/api/state").body());
+    }
+
+    @Test
+    void hostAndOriginAreCheckedBeforeDispatch() throws Exception {
+        String local = "localhost:" + app.port();
+        assertTrue(rawGet("Host: " + local.toUpperCase(java.util.Locale.ROOT)).contains("200 OK"));
+        for (String headers : java.util.List.of("Host: other:" + app.port(), "Host: localhost", "Host: localhost:1",
+                "X-Test: no-host", "Host: " + local + ", " + local, "Host: " + local + "\r\nHost: " + local)) {
+            String response = rawGet(headers);
+            assertTrue(response.startsWith("HTTP/1.1 403"), response);
+            assertTrue(response.contains("INVALID_HOST"), headers);
+        }
+        var request = HttpRequest.newBuilder(uri("/api/action")).header("Sec-Fetch-Site", "cross-site")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(client.send(request, HttpResponse.BodyHandlers.ofString()), 403, "INVALID_ORIGIN");
+        var state = get("/api/state");
+        String command = target(state) + "&version=0&type=FOLD";
+        for (String invalid : java.util.List.of(uri("") + ":80", "http://" + local, "http://127.0.0.1", "null")) {
+            assertError(postWithOrigin(command, invalid), 403, "INVALID_ORIGIN");
+        }
+        assertEquals(state.body(), get("/api/state").body());
+        assertEquals(200, postWithOrigin(command, uri("").toString()).statusCode());
+    }
+
+    private HttpResponse<String> postWithOrigin(String body, String origin) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(uri("/api/action")).timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Origin", origin)
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String rawGet(String headers) throws IOException {
+        try (var socket = new java.net.Socket("127.0.0.1", app.port())) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write(("GET /api/state HTTP/1.1\r\n" + headers
+                    + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return new String(socket.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void rejectsMalformedFieldsAndPreservesStateAtBothSizeLimits() throws Exception {
+        var state = get("/api/state");
+        String fields = target(state) + "&version=0";
+        for (String invalid : java.util.List.of("version=0&type=FOLD", fields + "&type=FOLD&version=0",
+                fields + "&type=FOLD&%74ype=CHECK", fields + "&type=BET", fields + "&type=FOLD&to=10",
+                fields + "&type=RAISE&to=9223372036854775808", fields + "&type=%FF",
+                fields + "&type=FOLD&bad", fields + "&type=%x")) {
+            assertError(post("/api/action", invalid), 400, "INVALID_REQUEST");
+        }
+        String padded = fields + "&type=RAISE&to=199&extra=";
+        padded += "x".repeat(4096 - padded.length());
+        assertError(post("/api/action", padded), 400, "INVALID_ACTION");
+        assertError(post("/api/action", padded + "x"), 413, "BODY_TOO_LARGE");
+        assertError(post("/api/resume", fields + "&hand=1&step=999"), 400, "INVALID_REQUEST");
+        assertError(post("/api/resume", fields + "&hand=1&step=0"), 409, "RESUME_UNAVAILABLE");
+        assertError(post("/api/next", fields), 409, "STATE_CONFLICT");
+        assertError(get("/api/replay?matchId=" + id(state, "matchId") + "&hand=999"), 409, "HAND_UNAVAILABLE");
+        assertError(get("/api/missing"), 404, "NOT_FOUND");
+        var wrongMethod = get("/api/action");
+        assertError(wrongMethod, 405, "METHOD_NOT_ALLOWED");
+        assertEquals("POST", wrongMethod.headers().firstValue("Allow").orElseThrow());
+        var request = HttpRequest.newBuilder(uri("/api/action"))
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=windows-1251")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(client.send(request, HttpResponse.BodyHandlers.ofString()), 415, "UNSUPPORTED_MEDIA");
+        assertEquals(state.body(), get("/api/state").body());
+    }
+
+    @Test
+    void internalFailuresDoNotLeakServerDetailsOrReserveTheLastSlot() throws Exception {
+        app.close();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        app = new PokerBabyWeb(0, new SessionStore.Settings(1, Duration.ofMinutes(30), Duration.ofMinutes(1)),
+                java.time.Clock.systemUTC(), () -> {
+                    if (calls.getAndIncrement() == 0) throw new IllegalStateException("private details");
+                    return new GameSession(new java.util.Random(42), new java.util.Random(7));
+                });
+        var error = get("/api/state");
+        assertError(error, 500, "INTERNAL_ERROR");
+        assertFalse(error.body().contains("private details"));
+        assertEquals(200, get("/api/state").statusCode());
+    }
+
+    private static void assertError(HttpResponse<String> response, int status, String code) {
+        assertEquals(status, response.statusCode(), response.body());
+        assertTrue(response.body().contains("\"code\":\"" + code + "\""), response.body());
+        assertTrue(response.body().contains("\"error\":\""));
+        assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+    }
+
+    @Test
+    void seededFoldAndReturnToFirstDecisionOverHttp() throws Exception {
+        app.close();
+        app = new PokerBabyWeb(0, SessionStore.Settings.configured(), java.time.Clock.systemUTC(),
+                () -> new GameSession(new java.util.Random(42), new java.util.Random(7)));
+        var initial = get("/api/state");
+        for (String field : java.util.List.of("\"version\":0", "\"handNumber\":1", "\"holeCards\":[\"2s\",\"Jh\"]",
+                "\"stacks\":[9950,9900]", "\"pot\":150", "\"callAmount\":50", "\"min\":200")) {
+            assertTrue(initial.body().contains(field), field);
+        }
+        String action = target(initial) + "&version=0&type=";
+        assertError(post("/api/action", action + "RAISE&to=199"), 400, "INVALID_ACTION");
+        assertEquals(initial.body(), get("/api/state").body());
+        var folded = post("/api/action", action + "FOLD");
+        assertEquals(200, folded.statusCode());
+        for (String field : java.util.List.of("\"version\":1", "\"stacks\":[9950,10050]", "\"pot\":0",
+                "\"type\":\"return_uncalled\"", "\"type\":\"payout\"", "\"opponentCards\":[]")) {
+            assertTrue(folded.body().contains(field), field);
+        }
+        var replay = get("/api/replay?hand=1&matchId=" + id(initial, "matchId"));
+        assertEquals(200, replay.statusCode());
+        assertEquals(target(initial), target(replay));
+        assertEquals(8, Pattern.compile("\"prefixEnd\":").matcher(replay.body()).results().count());
+        assertEquals(1, Pattern.compile("\"canResume\":true").matcher(replay.body()).results().count());
+        assertTrue(replay.body().contains("\"type\":\"deal_hidden\""));
+        assertFalse(replay.body().contains("\"4d\""));
+        String resume = target(replay) + "&version=1&hand=1&step=4";
+        var restored = post("/api/resume", resume);
+        assertEquals(200, restored.statusCode());
+        assertEquals(initial.body().replace("\"version\":0", "\"version\":2"), restored.body());
+        assertError(post("/api/resume", resume), 409, "STALE_VERSION");
+        assertEquals(restored.body(), get("/api/state").body());
+    }
+
+    @Test
+    void exactReplayVersionsAcrossTwoTabs() throws Exception {
+        String ids = target(get("/api/state")) + "&";
+        assertEquals(200, post("/api/action", ids + "version=0&type=FOLD").statusCode());
+        assertEquals(200, post("/api/resume", ids + "version=1&hand=1&step=4").statusCode());
+        var tabA = get("/api/state");
+        assertTrue(tabA.body().contains("\"version\":2"));
+        assertEquals(200, post("/api/action", ids + "version=2&type=FOLD").statusCode());
+        String query = "/api/replay?hand=1&matchId=" + id(tabA, "matchId");
+        var replay = get(query);
+        assertTrue(replay.body().contains("\"version\":3"));
+        String resume = target(replay) + "&version=3&hand=1&step=4";
+        var restored = post("/api/resume", resume);
+        assertEquals(200, restored.statusCode());
+        assertTrue(restored.body().contains("\"version\":4"));
+        assertTrue(restored.body().contains("\"pot\":150"));
+        assertError(post("/api/resume", resume), 409, "STALE_VERSION");
+        assertEquals(restored.body(), get("/api/state").body());
     }
 
     private URI uri(String path) {

@@ -13,6 +13,39 @@ import static io.pokerbaby.engine.TestCards.cards;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeckTest {
+    @Test
+    void remainingMaskFollowsTheCursorAndBitOrder() {
+        assertEquals(2L, Cards.bit(Deck.standard().cards().get(13)));
+        assertSame(Card.parse("2d"), Deck.standard().cards().get(13));
+        Deck deck = Deck.shuffled(42);
+        while (deck.remaining() > 0) {
+            long mask = deck.remainingMask();
+            assertEquals(deck.remaining(), Long.bitCount(mask));
+            Deck.Draw draw = deck.draw();
+            assertEquals(mask, deck.remainingMask());
+            assertEquals(mask ^ Cards.bit(draw.card()), draw.deck().remainingMask());
+            deck = draw.deck();
+        }
+        assertEquals(0, deck.remainingMask());
+        assertThrows(IllegalStateException.class, deck::draw);
+    }
+
+    @Test
+    void seededFastPathMatchesTheEntireRandomPermutation() {
+        var seeds = new java.util.Random(20261114);
+        var partial = Deck.standard().cards().subList(4, 27);
+        for (int i = 0; i < 10_000; i++) {
+            long seed = switch (i) {
+                case 0 -> Long.MIN_VALUE;
+                case 1 -> Long.MAX_VALUE;
+                case 2 -> 0;
+                default -> seeds.nextLong();
+            };
+            assertEquals(Deck.shuffled(new java.util.Random(seed)), Deck.shuffled(seed));
+            assertEquals(Deck.shuffled(partial, new java.util.Random(seed)), Deck.shuffled(partial, seed));
+        }
+    }
+
     // Fixed compatibility vector for canonical order + java.util.Random + Fisher-Yates.
     private static final String SEED_42 = "4d 2s Th Jh 8h 3c Td 6c Ts Ad 5c 6d 5d 3h 2d 4c "
             + "9h Jd 3d Qc 4s Qs Kc 4h 3s Ac 2c 9c 8d Kh Tc 5h 9s Qd Ks Kd Jc As "

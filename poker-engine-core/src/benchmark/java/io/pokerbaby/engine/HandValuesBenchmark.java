@@ -27,6 +27,13 @@ public final class HandValuesBenchmark {
             }
             return checksum;
         });
+        BenchmarkSupport.measure("HandEvaluator.strength(mask)", ITERATIONS, () -> {
+            long checksum = 0;
+            for (int index = 0; index < ITERATIONS; index++) {
+                checksum += HandEvaluator.strength(masks[index & (masks.length - 1)]);
+            }
+            return checksum;
+        });
         BenchmarkSupport.measure("HandValues.score(mask)", ITERATIONS, () -> {
             long checksum = 0;
             for (int index = 0; index < ITERATIONS; index++) {

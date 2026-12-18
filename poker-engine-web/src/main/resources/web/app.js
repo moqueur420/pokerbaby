@@ -14,9 +14,19 @@ let renderedHistory = "";
 let renderedBoard = "";
 let replayData = null;
 let replayIndex = 0;
+let pendingResume = null;
+let loadingReplay = null;
+
+function cancelResume() {
+    pendingResume = null;
+    $("resume-dialog").close();
+}
 
 function tableState() {
-    return replayData ? replayData.steps[replayIndex].state : state;
+    if (!replayData) return state;
+    const step = replayData.steps[replayIndex];
+    const history = replayData.events.slice(0, step.prefixEnd).filter(event => event.type !== "deal_hidden");
+    return { ...step.state, history };
 }
 
 function nextBettingLevel(level, event) {
@@ -135,14 +145,14 @@ function updateRaiseButton() {
     const title = view?.legal.raise.min
         ? actionName(type, view.history.reduce(nextBettingLevel, 1) + 1) : actionNames[type];
     labelButton("raise-button", title, range ? `До ${chips(wagerValue() || range.min)}` : "Недоступен");
-    $("raise-button").disabled = busy || !validWager();
+    $("raise-button").disabled = busy || Boolean(replayData) || !state || !validWager();
     $("wager").setAttribute("aria-invalid", String(Boolean(range && !validWager())));
     $("wager-chips").replaceChildren(...chipStacks(wagerValue()).children);
 }
 
 function lockControls() {
     const ready = state && !busy && !replayData;
-    $("reset-button").disabled = !state || busy;
+    $("reset-button").disabled = !ready;
     $("next-button").disabled = !ready;
     $("fold-button").disabled = !ready || !state.legal.fold;
     $("call-button").disabled = !ready || !(state.legal.check || state.legal.callAmount > 0);
@@ -153,7 +163,7 @@ function lockControls() {
     updateRaiseButton();
     $("replay-open").disabled = !state || busy;
     $("hand-select").disabled = !state || busy;
-    $("replay-exit").disabled = !state || busy;
+    $("replay-exit").disabled = !state || (busy && !loadingReplay);
     $("replay-slider").disabled = !state || busy;
     $("replay-prev").disabled = !state || busy || replayIndex === 0;
     $("replay-next").disabled = !state || busy || !replayData || replayIndex === replayData.steps.length - 1;
@@ -208,7 +218,7 @@ function render() {
     }
     labelButton("call-button", s.legal.check ? "Чек" : "Колл", s.legal.check ? "Без ставки" : chips(s.legal.callAmount));
     if (s.complete && !replayData) renderResult();
-    if (replayData) renderReplay();
+    if (replayData) renderReplay(s.history);
     renderHandSelect();
     renderHistory(s);
     lockControls();
@@ -243,13 +253,13 @@ function replayEventText(event, history) {
     }
 }
 
-function renderReplay() {
+function renderReplay(history) {
     const step = replayData.steps[replayIndex];
     $("replay-title").textContent = `Раздача № ${replayData.handNumber}`;
     $("replay-slider").max = String(replayData.steps.length - 1);
     $("replay-slider").value = String(replayIndex);
     $("replay-progress").textContent = `${replayIndex} / ${replayData.steps.length - 1}`;
-    $("replay-event").textContent = replayEventText(step.event, step.state.history);
+    $("replay-event").textContent = replayEventText(replayData.events[step.prefixEnd - 1] ?? {}, history);
     $("status").textContent = "Просмотр истории";
     $("decision-hint").textContent = step.state.decisionPoint ? (step.state.actingSeat === 0 ? "Точка вашего решения" : "Точка решения бота") : "Событие раздачи";
     $("human-tag").textContent = step.canResume ? "ВАШЕ РЕШЕНИЕ" : "ИГРОК";
@@ -264,6 +274,7 @@ function renderReplay() {
 
 function moveReplay(index) {
     if (!replayData || busy) return;
+    cancelResume();
     replayIndex = Math.max(0, Math.min(index, replayData.steps.length - 1));
     render();
 }
@@ -284,7 +295,7 @@ function renderResult() {
 }
 
 function renderHistory(view) {
-    const key = `${view.handNumber}:${JSON.stringify(view.history)}`;
+    const key = `${Boolean(replayData)}:${view.handNumber}:${JSON.stringify(view.history)}`;
     if (key === renderedHistory) return;
     renderedHistory = key;
     const list = $("history-list");
@@ -302,7 +313,10 @@ function renderHistory(view) {
             fragment.append(row);
             continue;
         }
-        if (event.type === "deal_hole") continue;
+        if (event.type === "deal_hole") {
+            if (replayData) fragment.append(element("li", "history-row", "Сданы ваши закрытые карты"));
+            continue;
+        }
         const row = element("li", "history-row");
         const isHuman = event.seat === 0;
         const avatar = historyAvatar(isHuman);
@@ -328,26 +342,35 @@ function renderHistory(view) {
 }
 
 async function request(command, fields = {}) {
-    if (busy) return;
+    if (busy || (replayData && !["resume", "state", "replay"].includes(command))) return;
+    cancelResume();
     busy = true;
     $("error").hidden = true;
     $("retry-button").hidden = true;
-    lockControls();
     const controller = new AbortController();
+    if (command === "replay") loadingReplay = controller;
+    lockControls();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
         const options = { signal: controller.signal, credentials: "same-origin" };
         if (command !== "state" && command !== "replay") {
             options.method = "POST";
-            options.body = new URLSearchParams({ ...fields, version: String(state.version) });
+            const { matchId, handId, version } = command === "resume" ? fields : state;
+            options.body = new URLSearchParams({ ...fields, matchId, handId, version: String(version) });
         }
-        const query = command === "replay" ? `?${new URLSearchParams(fields)}` : "";
+        const query = command === "replay" ? `?${new URLSearchParams({ ...fields, matchId: state.matchId })}` : "";
         const response = await fetch(`/api/${command}${query}`, options);
         const payload = await response.json();
+        if (command === "replay" && controller !== loadingReplay) return;
         if (!response.ok) {
-            // Refresh after rejected or duplicated commands; never replay an uncertain wager.
-            const latest = await fetch("/api/state", { signal: controller.signal, credentials: "same-origin" });
-            if (latest.ok) { state = await latest.json(); replayData = null; render(); }
+            if (response.status === 409) {
+                $("resume-dialog").close();
+                $("reset-dialog").close();
+                state = replayData = range = null;
+                const latest = await fetch("/api/state", { signal: controller.signal, credentials: "same-origin" });
+                if (latest.ok) { state = await latest.json(); render(); }
+            }
+            if (response.status >= 500) state = replayData = range = null;
             throw new Error(payload.error || "Не удалось выполнить действие.");
         }
         if (command === "replay") {
@@ -359,11 +382,12 @@ async function request(command, fields = {}) {
         }
         render();
     } catch (error) {
+        if (command === "replay" && controller !== loadingReplay) return;
         $("error").textContent = error instanceof TypeError || error.name === "AbortError" ? "Нет связи со столом. Проверьте, что сервер запущен, и переподключитесь." : error.message;
         $("error").hidden = false;
         $("retry-button").hidden = false;
         // A timed-out command may have reached the server. Read its state before allowing another.
-        if (error instanceof TypeError || error.name === "AbortError") {
+        if (error instanceof TypeError || error instanceof SyntaxError || error.name === "AbortError") {
             state = null;
             replayData = null;
             range = null;
@@ -371,8 +395,11 @@ async function request(command, fields = {}) {
         }
     } finally {
         clearTimeout(timer);
-        busy = false;
-        lockControls();
+        if (command !== "replay" || loadingReplay === controller) {
+            loadingReplay = null;
+            busy = false;
+            lockControls();
+        }
     }
 }
 
@@ -382,15 +409,33 @@ $("raise-button").addEventListener("click", () => { if (validWager()) request("a
 $("next-button").addEventListener("click", () => request(state.matchOver ? "new" : "next"));
 $("retry-button").addEventListener("click", () => request("state"));
 $("replay-open").addEventListener("click", () => request("replay", { hand: $("hand-select").value }));
-$("replay-exit").addEventListener("click", () => { replayData = null; render(); });
+$("replay-exit").addEventListener("click", () => {
+    cancelResume();
+    if (!replayData || !state) return;
+    if (loadingReplay) {
+        loadingReplay.abort();
+        loadingReplay = null;
+        busy = false;
+    }
+    const refresh = replayData.version !== state.version;
+    replayData = null;
+    if (refresh) {
+        state = range = null;
+        request("state");
+    } else render();
+});
 $("replay-prev").addEventListener("click", () => moveReplay(replayIndex - 1));
 $("replay-next").addEventListener("click", () => moveReplay(replayIndex + 1));
 $("replay-slider").addEventListener("input", () => moveReplay(Number($("replay-slider").value)));
-$("resume-button").addEventListener("click", () => $("resume-dialog").showModal());
-$("resume-cancel").addEventListener("click", () => $("resume-dialog").close());
+$("resume-button").addEventListener("click", () => {
+    if (!replayData?.steps[replayIndex].canResume || busy) return;
+    const { matchId, handId, version, handNumber } = replayData;
+    pendingResume = { matchId, handId, version, hand: handNumber, step: replayIndex };
+    $("resume-dialog").showModal();
+});
+$("resume-cancel").addEventListener("click", cancelResume);
 $("resume-confirm").addEventListener("click", () => {
-    $("resume-dialog").close();
-    if (replayData && replayData.steps[replayIndex].canResume) request("resume", { hand: String(replayData.handNumber), step: String(replayIndex) });
+    if (pendingResume && $("resume-dialog").open) request("resume", pendingResume);
 });
 $("wager").addEventListener("input", () => { $("wager-slider").value = $("wager").value; updateRaiseButton(); });
 $("wager-slider").addEventListener("input", () => updateWager(Number($("wager-slider").value)));

@@ -1,8 +1,7 @@
 package io.pokerbaby.engine;
 
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
@@ -13,11 +12,36 @@ import java.util.random.RandomGenerator;
  * A deck may be partial or empty; starting a hand requires nine remaining cards.
  */
 public final class Deck {
-    private static final long RANDOM_RANGE = 1L << 31;
+    private static final Deck STANDARD = new Deck(Cards.STANDARD, 0, Cards.FULL_MASK);
+    @FunctionalInterface
+    private interface Source {
+        int nextInt();
+    }
+
+    // One instance per seeded shuffle. The 48-bit Random recurrence needs no
+    // synchronization here. Caller-supplied sources always use their own nextInt().
+    private static final class SeededSource implements Source {
+        private static final long MULTIPLIER = 0x5DEECE66DL;
+        private static final long MASK = (1L << 48) - 1;
+        private long state;
+
+        SeededSource(long seed) {
+            state = (seed ^ MULTIPLIER) & MASK;
+        }
+
+        @Override
+        public int nextInt() {
+            state = (state * MULTIPLIER + 11) & MASK;
+            return (int) (state >>> 16);
+        }
+    }
+
+    private final long remainingMask;
     private final List<Card> cards;
     private final int position;
 
-    private Deck(List<Card> cards, int position) {
+    private Deck(List<Card> cards, int position, long remainingMask) {
+        this.remainingMask = remainingMask;
         this.cards = cards;
         this.position = position;
     }
@@ -30,10 +54,7 @@ public final class Deck {
      */
     public static Deck ordered(List<Card> cards) {
         List<Card> copy = List.copyOf(cards);
-        if (new HashSet<>(copy).size() != copy.size()) {
-            throw new IllegalArgumentException("A deck must not contain duplicate cards");
-        }
-        return new Deck(copy, 0);
+        return new Deck(copy, 0, Checks.disjointCards(copy));
     }
 
     /**
@@ -41,23 +62,17 @@ public final class Deck {
      * @return the canonical unshuffled deck
      */
     public static Deck standard() {
-        List<Card> cards = new ArrayList<>(52);
-        for (Suit suit : Suit.values()) {
-            for (Rank rank : Rank.values()) {
-                cards.add(new Card(rank, suit));
-            }
-        }
-        return new Deck(List.copyOf(cards), 0);
+        return STANDARD;
     }
 
     /**
-     * Shuffles the canonical deck using reverse Fisher-Yates and {@link Random}.
+     * Shuffles the canonical deck using reverse Fisher-Yates and the {@link Random} seed sequence.
      * The same seed always produces the same order; use the source overload for live games.
      * @param seed explicit deterministic seed
      * @return the shuffled deck
      */
     public static Deck shuffled(long seed) {
-        return shuffled(new Random(seed));
+        return STANDARD.shuffle(new SeededSource(seed));
     }
 
     /**
@@ -68,7 +83,7 @@ public final class Deck {
      * @return the shuffled deck
      */
     public static Deck shuffled(RandomGenerator random) {
-        return shuffled(standard().cards, random);
+        return STANDARD.shuffle(random::nextInt);
     }
 
     /**
@@ -79,7 +94,7 @@ public final class Deck {
      * @throws IllegalArgumentException if a card is repeated
      */
     public static Deck shuffled(List<Card> cards, long seed) {
-        return shuffled(cards, new Random(seed));
+        return ordered(cards).shuffle(new SeededSource(seed));
     }
 
     /**
@@ -92,26 +107,38 @@ public final class Deck {
      * @throws IllegalArgumentException if a card is repeated
      */
     public static Deck shuffled(List<Card> cards, RandomGenerator random) {
-        Objects.requireNonNull(random, "random");
-        List<Card> shuffled = new ArrayList<>(ordered(cards).cards);
-        for (int index = shuffled.size() - 1; index > 0; index--) {
-            Collections.swap(shuffled, index, randomIndex(random, index + 1));
-        }
-        return new Deck(List.copyOf(shuffled), 0);
+        return ordered(cards).shuffle(random::nextInt);
     }
 
-    private static int randomIndex(RandomGenerator random, int bound) {
+    private Deck shuffle(Source random) {
+        Card[] order = cards.toArray(Card[]::new);
+        for (int index = order.length - 1; index > 0; index--) {
+            int target = randomIndex(random, index + 1);
+            Card temporary = order[index];
+            order[index] = order[target];
+            order[target] = temporary;
+        }
+        return new Deck(Collections.unmodifiableList(Arrays.asList(order)), 0, remainingMask);
+    }
+
+    private static int randomIndex(Source random, int bound) {
         int sample = random.nextInt() >>> 1;
         if ((bound & (bound - 1)) == 0) {
             // Equal-size buckets cover the whole range. Using high bits also
             // preserves the existing java.util.Random seeded shuffle vectors.
-            return (int) ((bound * (long) sample) / RANDOM_RANGE);
+            return (int) ((bound * (long) sample) >>> 31);
         }
-        long limit = RANDOM_RANGE - RANDOM_RANGE % bound;
-        while (sample >= limit) {
+        // Reject the final incomplete bucket if its upper end exceeds 2^31 - 1.
+        int offset = sample % bound;
+        while ((long) sample - offset + bound > (1L << 31)) {
             sample = random.nextInt() >>> 1;
+            offset = sample % bound;
         }
-        return sample % bound;
+        return offset;
+    }
+
+    long remainingMask() {
+        return remainingMask;
     }
 
     /**
@@ -166,7 +193,8 @@ public final class Deck {
         if (remaining() == 0) {
             throw new IllegalStateException("The deck is exhausted");
         }
-        return new Draw(cards.get(position), new Deck(cards, position + 1));
+        Card card = cards.get(position);
+        return new Draw(card, new Deck(cards, position + 1, remainingMask & ~Cards.bit(card)));
     }
 
     /** {@inheritDoc} */

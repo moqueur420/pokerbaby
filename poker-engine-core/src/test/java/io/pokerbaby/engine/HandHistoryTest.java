@@ -17,6 +17,56 @@ class HandHistoryTest {
     private static final HandMeta META = new HandMeta("m1-h1", List.of("human", "bot"));
     private static final SeatChips STACKS = SeatChips.of(10_000, 10_000);
 
+    @Test
+    void multipleBlocksPreserveListSemanticsAndRedaction() {
+        HandHistory history = emptyHistory();
+        var original = new ArrayList<HandEvent>();
+        var visible = new ArrayList<HandEvent>();
+        for (int i = 0; i < 257; i++) {
+            HandEvent event = i % 7 == 0 ? new HandEvent.DealHole(1, cards("2s Jh"))
+                    : new HandEvent.ActionTaken(i & 1, Action.raiseTo(i + 100));
+            original.add(event);
+            if (!(event instanceof HandEvent.DealHole)) visible.add(event);
+            history = history.append(event);
+        }
+        var masked = history.forPlayer(0);
+        assertEquals(original, history.events());
+        assertEquals(visible, masked.events());
+        assertEquals(masked.events(), visible);
+        assertEquals(visible.hashCode(), masked.events().hashCode());
+        assertEquals(visible.toString(), masked.events().toString());
+        assertEquals(visible.subList(12, 72), masked.events().subList(12, 72));
+        assertEquals(visible, masked.forPlayer(1).events());
+        assertEquals(visible, masked.append(original.getLast()).events().subList(0, visible.size()));
+        assertThrows(UnsupportedOperationException.class, () -> masked.events().subList(0, 3).clear());
+        assertThrows(IndexOutOfBoundsException.class, () -> masked.events().get(visible.size()));
+        var iterator = masked.events().iterator();
+        iterator.forEachRemaining(event -> assertFalse(event instanceof HandEvent.DealHole));
+        assertThrows(java.util.NoSuchElementException.class, iterator::next);
+    }
+
+    @Test
+    void branchesShareAnUnchangedPreflopAcrossThreads() throws Exception {
+        var start = HandEngine.start(GameConfig.DEFAULT, META, STACKS, 0, Deck.shuffled(42));
+        int hash = start.hashCode();
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var fold = pool.submit(() -> {
+                barrier.await();
+                return HandEngine.apply(start, 0, Action.fold());
+            });
+            var call = pool.submit(() -> {
+                barrier.await();
+                return HandEngine.apply(start, 0, Action.call());
+            });
+            assertEquals(HandEngine.apply(start, 0, Action.fold()), fold.get());
+            assertEquals(HandEngine.apply(start, 0, Action.call()), call.get());
+        }
+        assertEquals(4, start.history().events().size());
+        assertEquals(hash, start.hashCode());
+        assertEquals(150, start.pot());
+    }
+
     private HandHistory emptyHistory() {
         return HandHistory.empty(GameConfig.DEFAULT, META, STACKS, 0);
     }

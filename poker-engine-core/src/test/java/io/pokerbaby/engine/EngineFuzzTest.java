@@ -30,7 +30,7 @@ class EngineFuzzTest {
                 throw new AssertionError(context, failure);
             }
         }
-        assertTrue(resumes > count, "The corpus must exercise more than one decision per hand on average");
+        assertEquals(count == 1_000 ? 1_726L : 90_194L, resumes, "Every seeded decision must be resumed");
         System.out.println("EngineFuzzTest: hands=" + count + ", resumed decisions=" + resumes
                 + ", seed=" + SeededHands.SEED);
     }
@@ -60,6 +60,7 @@ class EngineFuzzTest {
                 assertTrue(live.streetBets().get(seat) <= live.contributions().get(seat), context);
             }
         }
+        Deck original = Deck.shuffled(played.deckSeed());
         for (int index = 0; index < played.actions().size(); index++) {
             HandState live = played.states().get(index);
             PlayerView view = live.viewFor(live.actingSeat().orElseThrow());
@@ -85,6 +86,7 @@ class EngineFuzzTest {
             assertEquals(HandEngine.legalActions(live), snapshot.legalActions(), context);
             HandState resumed = HandEngine.resume(snapshot, live.deck());
             assertEquals(live, resumed, context);
+            assertEquals(live, HandEngine.resumeFromDeck(snapshot, original), context);
             for (int following = index; following < played.actions().size(); following++) {
                 HandEvent.ActionTaken action = played.actions().get(following);
                 resumed = HandEngine.apply(resumed, action.seat(), action.action());

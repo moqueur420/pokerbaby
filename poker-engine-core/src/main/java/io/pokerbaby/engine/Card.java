@@ -29,7 +29,7 @@ public record Card(Rank rank, Suit suit) {
         if (text.length() != 2) {
             throw new IllegalArgumentException("A card must contain exactly two characters: " + text);
         }
-        return new Card(Rank.fromSymbol(text.charAt(0)), Suit.fromSymbol(text.charAt(1)));
+        return Cards.get(Rank.fromSymbol(text.charAt(0)), Suit.fromSymbol(text.charAt(1)));
     }
 
     /** @return canonical two-character notation */

@@ -11,6 +11,11 @@ final class ValueBenchmark {
     private ValueBenchmark() {
     }
 
+    public static void main(String[] args) {
+        BenchmarkSupport.environment();
+        measure();
+    }
+
     static void measure() {
         SeatChips[] chips = new SeatChips[4_096];
         for (int index = 0; index < chips.length; index++) {
