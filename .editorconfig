@@ -16,3 +16,6 @@ trim_trailing_whitespace = false
 
 [*.bat]
 end_of_line = crlf
+
+[examples/p0/{valid,invalid}/*.json]
+insert_final_newline = false

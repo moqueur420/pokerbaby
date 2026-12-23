@@ -1,0 +1,19 @@
+{
+  "configVersion": 1,
+  "protocol": "PB1",
+  "mode": "independent",
+  "units": 10000000,
+  "seed": "42",
+  "agentA": "random-v1",
+  "agentB": "random-v1",
+  "stacks": [
+    10000,
+    10000
+  ],
+  "buttonSeat": 0,
+  "smallBlind": 50,
+  "bigBlind": 100,
+  "threads": 4,
+  "blockSize": 10000,
+  "history": "none"
+}
