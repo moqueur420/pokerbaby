@@ -18,6 +18,17 @@ public final class AgentRegistry {
     }
 
     /**
+     * Registers calling-v1, random-v1, tight-v1, aggressive-v1 and heuristic-v1.
+     * Additional strategies may be registered before calling {@link #freeze()}.
+     * @return a fresh, open registry with all five built-in strategies
+     */
+    public static AgentRegistry standard() {
+        var registry = new AgentRegistry();
+        StandardAgent.registerAll(registry);
+        return registry;
+    }
+
+    /**
      * Registers a factory under its descriptor's strategy ID. The registry
      * captures the descriptor once, before any player is constructed.
      * @param factory factory with a fixed descriptor
