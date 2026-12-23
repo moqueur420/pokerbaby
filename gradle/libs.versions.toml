@@ -1,8 +1,10 @@
 [versions]
 junit = "5.14.4"
 jacoco = "0.8.16"
+jackson = "2.23.1"
 
 [libraries]
+jackson-core = { module = "com.fasterxml.jackson.core:jackson-core", version.ref = "jackson" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
