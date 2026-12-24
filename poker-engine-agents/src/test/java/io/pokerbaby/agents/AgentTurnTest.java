@@ -1,6 +1,7 @@
 package io.pokerbaby.agents;
 
 import io.pokerbaby.engine.Action;
+import io.pokerbaby.engine.Card;
 import io.pokerbaby.engine.Deck;
 import io.pokerbaby.engine.GameConfig;
 import io.pokerbaby.engine.HandEngine;
@@ -12,6 +13,7 @@ import io.pokerbaby.engine.SeatChips;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Random;
@@ -50,6 +52,38 @@ class AgentTurnTest {
         var folded = HandEngine.apply(START, 0, Action.fold());
         assertSame(folded, AgentTurn.play(folded, 0, unexpected, random));
         assertThrows(IllegalArgumentException.class, () -> AgentTurn.play(START, 1, unexpected, random));
+    }
+
+    @ParameterizedTest(name = "Аг-07: player A at seat {0}, both blinds all-in")
+    @ValueSource(ints = {0, 1})
+    void blindsSettleOnceWithoutAnyAgentDecision(int seatA) {
+        // Dealing order for examples/p0/valid/automatic.json, starting off the button.
+        var cards = List.of("4d", "2s", "Th", "Jh", "8h", "3c", "Td", "6c", "Ts")
+                .stream().map(Card::parse).toList();
+        var ids = seatA == 0 ? List.of("A", "B") : List.of("B", "A");
+        var state = HandEngine.start(GameConfig.DEFAULT, new HandMeta("auto", ids),
+                SeatChips.of(50, 100), 0, Deck.ordered(cards));
+
+        assertTrue(state.isComplete());
+        assertTrue(state.actingSeat().isEmpty());
+        var result = state.result().orElseThrow();
+        assertTrue(result.wasShowdown());
+        assertEquals(cards.subList(4, 9), state.board());
+        assertEquals(SeatChips.of(0, 50), result.returnedChips());
+        assertEquals(SeatChips.of(50, 50), result.contributions());
+        assertEquals(SeatChips.of(0, 100), result.payouts());
+        assertEquals(SeatChips.of(0, 150), state.stacks());
+        assertEquals(0, state.pot());
+
+        PokerAgent a = (view, random) -> { throw new AssertionError("Unexpected decision for A"); };
+        PokerAgent b = (view, random) -> { throw new AssertionError("Unexpected decision for B"); };
+        assertSame(state, AgentTurn.play(state, seatA, a, new ScriptedRandom()));
+        assertSame(state, AgentTurn.play(state, 1 - seatA, b, new ScriptedRandom()));
+        var events = state.history().events();
+        assertTrue(events.stream().noneMatch(HandEvent.ActionTaken.class::isInstance));
+        assertEquals(List.of(new HandEvent.ReturnUncalled(1, 50), new HandEvent.Payout(1, 100)),
+                events.stream().filter(e -> e instanceof HandEvent.ReturnUncalled || e instanceof HandEvent.Payout)
+                        .toList());
     }
 
     @Test
