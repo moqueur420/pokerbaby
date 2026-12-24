@@ -25,6 +25,48 @@
 защищают свою сессию от очистки. Вся информация исчезает при перезапуске.
 Сервер использует разные экземпляры SecureRandom для колоды и бота.
 
+## Выбор соперника
+
+При обычном запуске за второе место играет `heuristic-v1`. При запуске из Java
+сервер получает поставщика фабрик. Например, этот стол использует тестовую
+модель с равномерным выбором среди допустимых действий.
+
+```java
+import io.pokerbaby.agents.*;
+import io.pokerbaby.web.PokerBabyWeb;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+
+public final class ModelTable {
+    public static void main(String[] args) throws Exception {
+        var descriptor = new AgentDescriptor("uniform-v1",
+                ModelAdapter.OBSERVATION_VERSION, ModelAdapter.ACTION_VERSION,
+                Optional.empty(), Optional.empty(), Optional.empty());
+        var registry = AgentRegistry.standard();
+        registry.register(new AgentFactory.Model(descriptor,
+                () -> SinglePositionEvaluator.uniform(descriptor)));
+        registry.freeze();
+        var opponent = registry.require("uniform-v1");
+        try (var table = new PokerBabyWeb(0, () -> opponent)) {
+            System.out.println("http://127.0.0.1:" + table.port());
+            new CountDownLatch(1).await();
+        }
+    }
+}
+```
+
+Для встроенной стратегии достаточно выбрать, например, `registry.require("tight-v1")`.
+Соперника назначает сервер при открытии сессии. Вкладки с общей cookie видят
+один стол. Каждый новый матч получает отдельного игрока от выбранной фабрики.
+Переход между раздачами и возврат к решению сохраняют этого игрока. При возврате
+восстанавливается порядок карт, но генератор решений и внутреннее состояние
+пользовательской стратегии не перематываются.
+
+Бот получает свой `PlayerView` через `AgentTurn`. Если модель вернула запрещённый
+ход или выбросила исключение, сервер отвечает `500 INTERNAL_ERROR`. Клиент может
+перечитать последнюю подтверждённую позицию через `GET /api/state`. Версия стола
+остаётся прежней, сервер не подставляет другой ход.
+
 ## Команды
 
 Только GET /api/state открывает сессию и выдаёт cookie. Поля matchId и handId

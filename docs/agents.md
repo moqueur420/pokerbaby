@@ -270,3 +270,12 @@ public final class ModelExample {
   значение генератора и обработку несовместимых ответов.
   [ModelFactoryTest](../poker-engine-agents/src/test/java/io/pokerbaby/agents/client/ModelFactoryTest.java)
   подключает тестовую модель через публичный API из другого пакета.
+
+### Веб-стол и приёмка
+
+[Пример запуска стола с моделью](web-api.md#выбор-соперника) использует тот же
+реестр и одиночную оценку. [WebOpponentTest](../poker-engine-web/src/test/java/io/pokerbaby/web/WebOpponentTest.java)
+сверяет представления игроков и независимость генераторов двух сессий.
+[PokerBabyWebTest](../poker-engine-web/src/test/java/io/pokerbaby/web/PokerBabyWebTest.java)
+проверяет выбор соперника по сессии и сохранение стола при ошибке модели.
+[Отчёт P0.3.6](p0-3.md) содержит результаты Аг-01–Аг-14 и команды для повторения С-08.
