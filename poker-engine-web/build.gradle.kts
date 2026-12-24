@@ -2,10 +2,11 @@ plugins {
     application
 }
 
-description = "Local browser interface for playing against a simple bot"
+description = "Local browser interface for playing against a poker agent"
 
 dependencies {
     implementation(project(":poker-engine-core"))
+    implementation(project(":poker-engine-agents"))
 }
 
 // The JDK otherwise writes a generic HTML 400 before our exact host + port

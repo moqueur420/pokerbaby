@@ -1,5 +1,9 @@
 package io.pokerbaby.web;
 
+import io.pokerbaby.agents.AgentFactory;
+import io.pokerbaby.agents.AgentRegistry;
+import io.pokerbaby.agents.AgentTurn;
+import io.pokerbaby.agents.PokerAgent;
 import io.pokerbaby.engine.Action;
 import io.pokerbaby.engine.Card;
 import io.pokerbaby.engine.Deck;
@@ -19,12 +23,16 @@ import io.pokerbaby.engine.SeatChips;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
 
 final class GameSession {
+    static final AgentFactory DEFAULT_OPPONENT = defaultOpponent();
     private final RandomGenerator decks;
-    private final RandomGenerator bot;
+    private final RandomGenerator decisions;
+    private final AgentFactory opponentFactory;
+    private PokerAgent opponent;
     private MatchState match;
     private HandState hand;
     private MatchState matchAtStart;
@@ -42,9 +50,21 @@ final class GameSession {
         return replayComputations;
     }
 
-    GameSession(RandomGenerator decks, RandomGenerator bot) {
-        this.decks = decks;
-        this.bot = bot;
+    private static AgentFactory defaultOpponent() {
+        var registry = AgentRegistry.standard();
+        registry.freeze();
+        return registry.require("heuristic-v1");
+    }
+
+    GameSession(RandomGenerator decks, RandomGenerator decisions) {
+        this(decks, decisions, DEFAULT_OPPONENT);
+    }
+
+    GameSession(RandomGenerator decks, RandomGenerator decisions, AgentFactory opponentFactory) {
+        this.decks = Objects.requireNonNull(decks, "decks");
+        this.decisions = Objects.requireNonNull(decisions, "decisions");
+        if (decks == decisions) throw new IllegalArgumentException("Separate deck and agent streams required");
+        this.opponentFactory = Objects.requireNonNull(opponentFactory, "opponentFactory");
         reset();
         remember();
     }
@@ -179,7 +199,7 @@ final class GameSession {
                 if (!hand.isComplete() || match.isOver()) {
                     throw new TableConflict("STATE_CONFLICT", "Следующая раздача пока недоступна.");
                 }
-                startHand(match);
+                startHand(match, opponent);
             }
             case "action" -> {
                 if (hand.isComplete()) {
@@ -197,7 +217,7 @@ final class GameSession {
                     case "RAISE" -> Action.raiseTo(amount(fields));
                     default -> throw new IllegalArgumentException("Неизвестное действие.");
                 };
-                finishTurn(matchAtStart, originalDeck, HandEngine.apply(hand, 0, action));
+                finishTurn(matchAtStart, originalDeck, HandEngine.apply(hand, 0, action), opponent);
             }
             case "resume" -> resume(fields, handId);
             default -> throw new IllegalArgumentException("Неизвестная команда.");
@@ -247,44 +267,38 @@ final class GameSession {
     }
 
     private void reset() {
+        PokerAgent fresh;
+        try {
+            fresh = Objects.requireNonNull(opponentFactory.create(), "opponent");
+        } catch (RuntimeException failure) {
+            throw new IllegalStateException("Could not create opponent", failure);
+        }
         startHand(MatchState.start(UUID.randomUUID().toString(), List.of("human", "bot"),
-                GameConfig.DEFAULT, SeatChips.of(10_000, 10_000), 0));
+                GameConfig.DEFAULT, SeatChips.of(10_000, 10_000), 0), fresh);
         savedHands.clear();
     }
 
-    private void startHand(MatchState start) {
+    private void startHand(MatchState start, PokerAgent player) {
         Deck deck = Deck.shuffled(decks);
-        finishTurn(start, deck, start.nextHand(deck));
+        finishTurn(start, deck, start.nextHand(deck), player);
     }
 
-    private void finishTurn(MatchState start, Deck deck, HandState next) {
+    private void finishTurn(MatchState start, Deck deck, HandState next, PokerAgent player) {
         while (!next.isComplete() && next.actingSeat().orElseThrow() == 1) {
-            next = HandEngine.apply(next, 1, chooseBotAction(next.viewFor(1), bot));
+            try {
+                next = AgentTurn.play(next, 1, player, decisions);
+            } catch (RuntimeException failure) {
+                // Invalid opponent actions are server failures, not errors in the human's request.
+                throw new IllegalStateException("Opponent decision failed", failure);
+            }
         }
         // Publish only after every automatic action and settlement succeeded.
         match = next.isComplete() ? start.afterHand(next.result().orElseThrow()) : start;
+        opponent = player;
         handNumber = start.handNumber();
         matchAtStart = start;
         originalDeck = deck;
         hand = next;
-    }
-
-    // A deliberately modest opponent. Its only game information is its own view.
-    private static Action chooseBotAction(PlayerView view, RandomGenerator random) {
-        LegalActions legal = view.legalActions();
-        double roll = random.nextDouble();
-        if (legal.canCall() && legal.canFold()
-                && legal.callAmount() > view.config().bigBlind() * 3 && roll < 0.18) {
-            return Action.fold();
-        }
-        if (legal.canRaise() && roll > 0.88) {
-            return Action.raiseTo(legal.raise().orElseThrow().minTo());
-        }
-        if (legal.canBet() && roll > 0.58) {
-            LegalActions.BetRange range = legal.bet().orElseThrow();
-            return Action.betTo(Math.min(range.maxTo(), Math.max(range.minTo(), view.pot() / 2)));
-        }
-        return legal.canCheck() ? Action.check() : Action.call();
     }
 
     private static long amount(Map<String, String> fields) {

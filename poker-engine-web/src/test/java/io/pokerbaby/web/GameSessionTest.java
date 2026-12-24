@@ -335,7 +335,7 @@ class GameSessionTest {
         return send(session, command, fields);
     }
 
-    private static Map<String, Object> send(GameSession session, String command, Map<String, String> fields) {
+    static Map<String, Object> send(GameSession session, String command, Map<String, String> fields) {
         var input = new java.util.HashMap<>(fields);
         var target = command.equals("resume") ? session.replay((String) session.state().get("matchId"), Long.parseLong(fields.get("hand"))) : session.state();
         for (String key : List.of("matchId", "handId", "version")) {
