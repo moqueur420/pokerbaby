@@ -2,21 +2,24 @@ package io.pokerbaby.web;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.pokerbaby.agents.AgentFactory;
 import io.pokerbaby.engine.IllegalActionException;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
-import java.security.SecureRandom;
-import java.time.Clock;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /** Local HTTP entry point for the playable browser demo. */
 public final class PokerBabyWeb implements AutoCloseable {
@@ -30,8 +33,32 @@ public final class PokerBabyWeb implements AutoCloseable {
                 () -> new GameSession(new SecureRandom(), new SecureRandom()));
     }
 
+    /**
+     * Starts a loopback server with a server-selected opponent per session.
+     * The selected factory creates a new player at the start of each match.
+     * @param port local port, or zero to let the OS choose
+     * @param opponents supplies a factory when a new browser session opens
+     * @throws IOException if the port cannot be opened
+     */
+    public PokerBabyWeb(int port, Supplier<? extends AgentFactory> opponents) throws IOException {
+        this(port, SessionStore.Settings.configured(), Clock.systemUTC(), sessionFactory(opponents));
+    }
+
+    private static Supplier<GameSession> sessionFactory(Supplier<? extends AgentFactory> opponents) {
+        Objects.requireNonNull(opponents, "opponents");
+        return () -> {
+            AgentFactory factory;
+            try {
+                factory = opponents.get();
+            } catch (RuntimeException failure) {
+                throw new IllegalStateException("Could not select opponent", failure);
+            }
+            return new GameSession(new SecureRandom(), new SecureRandom(), factory);
+        };
+    }
+
     PokerBabyWeb(int port, SessionStore.Settings settings, Clock clock,
-                 java.util.function.Supplier<GameSession> factory) throws IOException {
+                 Supplier<GameSession> factory) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         sessions = new SessionStore(clock, settings, factory);
         server.setExecutor(executor);
@@ -56,7 +83,11 @@ public final class PokerBabyWeb implements AutoCloseable {
         new java.util.concurrent.CountDownLatch(1).await();
     }
 
-    int port() {
+    /**
+     * Returns the bound port, including the port assigned for a zero request.
+     * @return listening port
+     */
+    public int port() {
         return server.getAddress().getPort();
     }
 
@@ -123,7 +154,7 @@ public final class PokerBabyWeb implements AutoCloseable {
             GameSession session = lease.session();
             Object response;
             if (path.equals("/api/replay")) {
-                Map<String, String> query = form(java.util.Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
+                Map<String, String> query = form(Objects.requireNonNullElse(exchange.getRequestURI().getRawQuery(), ""));
                 response = session.replay(query.get("matchId"), Long.parseLong(query.getOrDefault("hand", "")));
             } else {
                 response = reading ? session.state() : session.command(path.substring(5), fields);

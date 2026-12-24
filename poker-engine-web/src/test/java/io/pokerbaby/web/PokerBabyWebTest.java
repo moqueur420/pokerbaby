@@ -1,5 +1,8 @@
 package io.pokerbaby.web;
 
+import io.pokerbaby.agents.AgentFactory;
+import io.pokerbaby.agents.ModelOutput;
+
 import java.io.IOException;
 import java.net.CookieManager;
 import java.net.URI;
@@ -7,13 +10,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.OptionalDouble;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,6 +69,105 @@ class PokerBabyWebTest {
             assertTrue(separate.body().contains("\"version\":0"));
         }
         assertTrue(get("/api/state").body().contains("\"version\":1"));
+    }
+
+    @Test
+    void invalidMatchSettingsAndMidHandChangesKeepTheTableAndReplay() throws Exception {
+        var state = get("/api/state");
+        var fields = target(state) + "&version=0";
+        String query = "/api/replay?hand=1&matchId=" + id(state, "matchId");
+        var replay = get(query);
+        for (String invalid : java.util.List.of("agentId=calling", "agentId=", "agentId=RANDOM-v1",
+                "buttonSeat=2", "buttonSeat=-1", "humanStack=0", "botStack=1000000000001",
+                "botStack=9.5", "humanStack=9223372036854775808", "bigBlind=0", "smallBlind=-5",
+                "smallBlind=51&bigBlind=50", "bigBlind=1000000000001", "smallBlind=",
+                "agentId=tight-v1&agentId=calling-v1", "unknown=1")) {
+            assertError(post("/api/new", fields + "&" + invalid), 400, "INVALID_REQUEST");
+        }
+        assertError(post("/api/action", fields + "&type=FOLD&agentId=random-v1"), 400, "INVALID_REQUEST");
+        assertEquals(state.body(), get("/api/state").body());
+        assertEquals(replay.body(), get(query).body());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"heuristic-v1", "calling-v1", "tight-v1", "aggressive-v1", "random-v1"})
+    void selectsOpponentOnlyForTheNewMatch(String agentId) throws Exception {
+        var initial = get("/api/state");
+        String fields = target(initial) + "&version=0&agentId=" + agentId;
+        var selected = post("/api/new", fields);
+        assertEquals(200, selected.statusCode());
+        String selection = "\"agentId\":\"" + agentId + "\"";
+        assertTrue(selected.body().contains(selection));
+        assertTrue(selected.body().contains("\"stacks\":[9950,9900]"));
+        assertError(post("/api/new", fields), 409, "MATCH_CHANGED");
+        assertEquals(selected.body(), get("/api/state").body());
+        var played = post("/api/action", target(selected) + "&version=1&type=CALL");
+        assertEquals(200, played.statusCode());
+        assertTrue(played.body().contains(selection));
+        var replay = get("/api/replay?hand=1&matchId=" + id(played, "matchId"));
+        assertTrue(replay.body().contains(selection));
+        try (var other = HttpClient.newHttpClient()) {
+            assertTrue(get(other, "/api/state").body().contains("\"agentId\":\"heuristic-v1\""));
+        }
+        var defaults = post("/api/new", target(played) + "&version=2");
+        assertEquals(200, defaults.statusCode());
+        assertTrue(defaults.body().contains("\"agentId\":\"heuristic-v1\""));
+    }
+
+    @Test
+    void ag14EachCookieKeepsItsOwnOpponentAcrossRefreshesAndNewMatches() throws Exception {
+        app.close();
+        var sessions = new AtomicInteger();
+        var model = new AgentFactory.Model(WebOpponentTest.MODEL, () -> input ->
+                new ModelOutput.Selected(input, WebOpponentTest.MODEL, 4, OptionalDouble.empty(), OptionalDouble.empty()));
+        app = new PokerBabyWeb(0, () -> sessions.getAndIncrement() == 0 ? GameSession.DEFAULT_OPPONENT : model);
+        var human = get("/api/state");
+        try (var other = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
+            var initial = get(other, "/api/state");
+            assertError(post(other, "/api/new", target(initial) + "&version=0&agentId=calling-v1"),
+                    400, "INVALID_REQUEST");
+            assertEquals(initial.body(), get(other, "/api/state").body());
+            var modelRaised = post(other, "/api/action", target(initial) + "&version=0&type=CALL");
+            assertEquals(200, modelRaised.statusCode());
+            assertTrue(modelRaised.body().contains("\"pot\":10100"));
+            assertTrue(modelRaised.body().contains("\"opponentCards\":[]"));
+            assertFalse(modelRaised.body().contains(WebOpponentTest.MODEL.agentId()));
+            assertEquals(human.body(), get("/api/state").body());
+
+            var normal = post("/api/action", target(human) + "&version=0&type=CALL");
+            assertEquals(200, normal.statusCode());
+            assertFalse(normal.body().contains("\"pot\":10100"));
+            assertEquals(modelRaised.body(), get(other, "/api/state").body());
+            var reset = post(other, "/api/new", target(modelRaised) + "&version=1");
+            var again = post(other, "/api/action", target(reset) + "&version=2&type=CALL");
+            assertEquals(200, again.statusCode());
+            assertTrue(again.body().contains("\"pot\":10100"));
+            assertEquals(normal.body(), get("/api/state").body());
+            assertEquals(2, sessions.get());
+        }
+    }
+
+    @Test
+    void failedModelDecisionDoesNotPublishAPartialTurnOrLeakAnyPrivateData() throws Exception {
+        app.close();
+        var calls = new AtomicInteger();
+        app = new PokerBabyWeb(0, () -> new AgentFactory.Model(WebOpponentTest.MODEL, () -> input -> {
+            calls.incrementAndGet();
+            // Check preflop, then select an illegal fold when opening the flop.
+            int index = input.features().board().isEmpty() ? 1 : 0;
+            return new ModelOutput.Selected(input, WebOpponentTest.MODEL, index,
+                    OptionalDouble.empty(), OptionalDouble.empty());
+        }));
+        var initial = get("/api/state");
+        String query = "/api/replay?hand=1&matchId=" + id(initial, "matchId");
+        var before = get(query);
+        var failed = post("/api/action", target(initial) + "&version=0&type=CALL");
+        assertError(failed, 500, "INTERNAL_ERROR");
+        assertEquals(2, calls.get());
+        assertFalse(failed.body().contains("action index"));
+        assertFalse(failed.body().contains("holeCards"));
+        assertEquals(initial.body(), get("/api/state").body());
+        assertEquals(before.body(), get(query).body());
     }
 
     @Test
@@ -331,11 +437,19 @@ class PokerBabyWebTest {
     }
 
     private HttpResponse<String> get(String path) throws IOException, InterruptedException {
-        return client.send(HttpRequest.newBuilder(uri(path)).timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        return get(client, path);
+    }
+
+    private HttpResponse<String> get(HttpClient caller, String path) throws IOException, InterruptedException {
+        return caller.send(HttpRequest.newBuilder(uri(path)).timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> post(String path, String body) throws IOException, InterruptedException {
-        return client.send(HttpRequest.newBuilder(uri(path)).timeout(Duration.ofSeconds(5))
+        return post(client, path, body);
+    }
+
+    private HttpResponse<String> post(HttpClient caller, String path, String body) throws IOException, InterruptedException {
+        return caller.send(HttpRequest.newBuilder(uri(path)).timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }

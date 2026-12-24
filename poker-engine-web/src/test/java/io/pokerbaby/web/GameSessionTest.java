@@ -260,7 +260,7 @@ class GameSessionTest {
             hand = HandEngine.apply(hand, hand.actingSeat().orElseThrow(), action);
         }
         var result = HandReplayer.replay(hand.history());
-        var compact = GameSession.replayResponse("match", 1, 0, hand, result);
+        var compact = GameSession.replayResponse("match", 1, 0, hand, result, Map.of());
         var events = (List<?>) compact.get("events");
         var steps = (List<?>) compact.get("steps");
         assertEquals(hand.history().events().size(), events.size());
@@ -304,6 +304,47 @@ class GameSessionTest {
     }
 
     @Test
+    void newMatchKeepsInitialSettingsAcrossSeatChangesAndResume() {
+        var settings = Map.of("agentId", "calling-v1", "humanStack", "600", "botStack", "350",
+                "smallBlind", "5", "bigBlind", "10", "buttonSeat", "1");
+        var first = command("new", settings);
+        assertEquals(1L, first.get("version"));
+        assertEquals(1, first.get("buttonSeat"));
+        assertEquals(List.of(590L, 340L), first.get("stacks"));
+        assertEquals(20L, first.get("pot"));
+        assertEquals(true, ((Map<?, ?>) first.get("legal")).get("check"));
+        var expected = Map.of("agentId", "calling-v1", "humanStack", 600L, "botStack", 350L,
+                "smallBlind", 5L, "bigBlind", 10L, "buttonSeat", 1);
+        assertEquals(expected, first.get("matchSettings"));
+        playPassively();
+        var next = command("next", Map.of());
+        assertEquals(0, next.get("buttonSeat"));
+        assertEquals(expected, next.get("matchSettings"));
+        assertEquals(15L, next.get("pot"));
+        assertEquals(950L, totalChips(next));
+        var replay = session.replay((String) first.get("matchId"), 1);
+        assertEquals(expected, replay.get("matchSettings"));
+        var restored = command("resume", Map.of("hand", "1", "step", String.valueOf(firstHumanDecision(replay))));
+        for (String key : List.of("matchId", "matchSettings", "history", "stacks", "buttonSeat", "holeCards")) {
+            assertEquals(first.get(key), restored.get(key), key);
+        }
+        assertEquals(40L, command("action", Map.of("type", "RAISE", "to", "20")).get("pot"));
+    }
+
+    @Test
+    void automaticBlindsNeedNoBotDecisionEvenAtTheStackLimit() {
+        var table = new GameSession(new Random(42), new Random(7) {
+            private static final long serialVersionUID = 1L;
+            @Override public double nextDouble() { throw new AssertionError("Unexpected decision"); }
+        });
+        var result = send(table, "new", Map.of("humanStack", "1000000000000", "botStack", "1000000000000",
+                "smallBlind", "1000000000000", "bigBlind", "1000000000000", "buttonSeat", "1"));
+        assertEquals(true, result.get("complete"));
+        assertEquals(SeatChips.MAX_TOTAL, totalChips(result));
+        assertEquals(0L, result.get("pot"));
+    }
+
+    @Test
     void failedAutomaticActionCannotPublishAnUnversionedPlayerMove() {
         var faulty = new GameSession(new Random(42), new Random(7) {
             private static final long serialVersionUID = 1L;
@@ -311,6 +352,9 @@ class GameSessionTest {
         });
         var before = faulty.state();
         var replay = faulty.replay((String) before.get("matchId"), 1);
+        assertThrows(IllegalStateException.class, () -> send(faulty, "new", Map.of("buttonSeat", "1", "botStack", "800")));
+        assertEquals(before, faulty.state());
+        assertSame(replay, faulty.replay((String) before.get("matchId"), 1));
         assertThrows(IllegalStateException.class, () -> send(faulty, "action", Map.of("type", "CALL")));
         assertEquals(before, faulty.state());
         assertSame(replay, faulty.replay((String) before.get("matchId"), 1));
@@ -335,7 +379,7 @@ class GameSessionTest {
         return send(session, command, fields);
     }
 
-    private static Map<String, Object> send(GameSession session, String command, Map<String, String> fields) {
+    static Map<String, Object> send(GameSession session, String command, Map<String, String> fields) {
         var input = new java.util.HashMap<>(fields);
         var target = command.equals("resume") ? session.replay((String) session.state().get("matchId"), Long.parseLong(fields.get("hand"))) : session.state();
         for (String key : List.of("matchId", "handId", "version")) {
