@@ -120,7 +120,102 @@ final class SampleAgent implements PokerAgent {
 представления. Хеши содержат по 64 шестнадцатеричные цифры и сохраняются
 в нижнем регистре. Отсутствующие значения задаются через `Optional.empty()`.
 
-## Проверки Аг-01–Аг-08 и Аг-10
+## P0.3.4. Адаптер модели
+
+По [§8.4 ТЗ](PokerBaby_P0.md#84-данные-и-выбор-действия) один адаптер отвечает
+за подготовку позиции и перевод ответа в ход. Для проверки на Java доступен
+`SinglePositionEvaluator.uniform`. Он возвращает одинаковые веса для всех
+разрешённых действий и нули для остальных. Файлы модели ему не нужны.
+
+### Регистрация и одиночный ход
+
+```java
+import io.pokerbaby.agents.*;
+import io.pokerbaby.engine.*;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+
+public final class ModelExample {
+    public static void main(String[] args) {
+        var descriptor = new AgentDescriptor("uniform-v1",
+                ModelAdapter.OBSERVATION_VERSION, ModelAdapter.ACTION_VERSION,
+                Optional.empty(), Optional.empty(), Optional.empty());
+        var registry = AgentRegistry.standard();
+        registry.register(new AgentFactory.Model(descriptor,
+                () -> SinglePositionEvaluator.uniform(descriptor)));
+        registry.freeze();
+
+        var start = HandEngine.start(GameConfig.DEFAULT, new HandMeta("hand", List.of("A", "B")),
+                SeatChips.of(10_000, 10_000), 0, Deck.shuffled(42));
+        var factory = registry.require("uniform-v1");
+        var next = AgentTurn.play(start, 0, factory.create(), new Random(7));
+
+        // Повтор той же позиции с отложенным ответом.
+        if (factory instanceof AgentFactory.Model model) {
+            var adapter = model.createAdapter();
+            var input = adapter.prepare(start.viewFor(0));
+            var output = SinglePositionEvaluator.uniform(descriptor).evaluate(input);
+            var decision = adapter.resolve(input, output, new Random(7));
+            if (!next.equals(HandEngine.apply(start, 0, decision.action()))) {
+                throw new AssertionError("Ходы различаются");
+            }
+            System.out.println(decision.action());
+        }
+    }
+}
+```
+
+`AgentFactory.Model.create()` создаёт отдельного игрока и вызывает поставщика
+локального оценщика. При каждом ходе обёртка выполняет `prepare`, затем
+`evaluate` и `resolve`. Вариант `createAdapter()` даёт доступ к этим же операциям
+подготовки и выбора без создания локального оценщика. Планирование пакетов и
+маршрутизация ответов по `requestId` относятся к P0.4.
+
+### Вход и маска действий
+
+`prepare` принимает `PlayerView` действующего игрока до хода. Схема
+`visible-position-v1` включает место, баттон, блайнды, стартовые и текущие стеки,
+улицу, свои карты, открытую доску, банк, вклады, размер последнего полного
+повышения, видимые события и допустимые действия. В `input.features()` нет
+заголовка истории, имён игроков, номера раздачи, времени, результата, колоды
+и генератора. Описание версий доступно отдельно через `input.descriptor()`.
+
+Порядок индексов закреплён в тестовой схеме `min-max-v1`. Методы
+`input.mask()` и `input.actions()` возвращают неизменяемые списки.
+
+| Индекс | Действие | На префлопе при стеках 10 000 и блайндах 50/100 | При стеке баттона 150 |
+| --- | --- | --- | --- |
+| 0 | FOLD | FOLD | FOLD |
+| 1 | CHECK | Закрыт | Закрыт |
+| 2 | CALL | CALL | CALL |
+| 3 | Минимальный BET или RAISE | RAISE до 200 | RAISE до 150 |
+| 4 | Максимальный BET или RAISE | RAISE до 10 000 | Закрыт как повтор индекса 3 |
+
+Сумма ставки означает общий вклад на улице. Для недоступного индекса маска
+содержит `false`, а соответствующая ячейка списка действий — `Optional.empty()`.
+При пустой маске подготовка завершается ошибкой.
+
+### Ответ модели и воспроизводимость
+
+Ответ содержит ссылку на исходный `ModelInput` и фактическое описание оценщика.
+Для локальной привязки `resolve` проверяет идентичность объекта запроса.
+Даже для одинаковых карт нельзя передать ответ от другой подготовки.
+Версии стратегии, признаков, действий, весов и контрольные суммы должны совпадать.
+
+- `ModelOutput.Selected` задаёт один разрешённый индекс и необязательные
+  `logProb` и `value`. Случайные числа не расходуются.
+- `ModelOutput.Policy` задаёт пять неотрицательных конечных весов после применения
+  маски и необязательное `value`. У запрещённых индексов вес равен нулю.
+  Сумма весов должна быть положительной и конечной. Адаптер делает один вызов
+  `nextDouble()` и сохраняет натуральный логарифм вероятности выбранного варианта.
+
+Несовместимые ответы отклоняются до случайного выбора. Все оценки должны быть
+конечными, `logProb` не может быть положительным. `ModelAdapter.Decision`
+сохраняет вход, индекс и доступные оценки. Вызов `action()` возвращает ход для
+`HandEngine.apply`. Запись опыта после применения хода входит в P0.4.
+
+## Проверки Аг-01–Аг-08 и Аг-10–Аг-13
 
 В Windows выполните `.\gradlew.bat :poker-engine-agents:check`, в Linux и macOS
 выполните `./gradlew :poker-engine-agents:check`. Для полной быстрой сборки замените
@@ -165,4 +260,13 @@ final class SampleAgent implements PokerAgent {
 .\gradlew.bat :poker-engine-agents:test --tests '*AgentIsolationTest' --tests '*AgentTurnTest.blindsSettleOnceWithoutAnyAgentDecision'
 ```
 
-Адаптер модели и подключение стратегий к веб-столу относятся к следующим этапам P0.3.
+### Проверки адаптера
+
+- **Аг-11.** `AgentIsolationTest` повторяет смену скрытых карт для входа модели
+  и отдельно меняет идентификаторы раздачи, игроков и время старта.
+- **Аг-12.** [ModelAdapterTest](../poker-engine-agents/src/test/java/io/pokerbaby/agents/ModelAdapterTest.java)
+  сверяет маски и суммы, короткий олл-ин, отсутствие хода и ошибки выбора.
+- **Аг-13.** Тот же тест сравнивает немедленное и отложенное решения, следующее
+  значение генератора и обработку несовместимых ответов.
+  [ModelFactoryTest](../poker-engine-agents/src/test/java/io/pokerbaby/agents/client/ModelFactoryTest.java)
+  подключает тестовую модель через публичный API из другого пакета.

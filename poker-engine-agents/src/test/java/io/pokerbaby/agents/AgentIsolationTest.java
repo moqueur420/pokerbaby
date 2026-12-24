@@ -13,19 +13,23 @@ import io.pokerbaby.engine.SeatChips;
 import io.pokerbaby.engine.Street;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** P0.3 Аг-08. Only information available before the decision may affect it. */
+/** P0.3 Аг-08 and Аг-11. Only information available before the decision may affect it. */
 class AgentIsolationTest {
     private static final List<Card> OWN = cards("As", "Kh");
     private static final List<Card> OPPONENT = cards("Ad", "Ac");
@@ -65,6 +69,55 @@ class AgentIsolationTest {
                         .filter(e -> !(e instanceof HandEvent.DealHole hole) || hole.seat() == seat).toList(),
                 expected.history().events());
 
+        var variants = variants(street, seat, original);
+        for (long seed : List.of(7L, 42L, 4096L)) {
+            var reference = play(original, expected, factory.create(), seed);
+            for (var variant : variants) {
+                assertEquals(reference, play(variant, expected, factory.create(), seed));
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "Аг-11: model input on {0} for both seats")
+    @EnumSource(value = Street.class, names = {"PREFLOP", "FLOP", "TURN", "RIVER"})
+    void modelFeaturesExcludeHiddenCardsAndServiceMetadata(Street street) {
+        var descriptor = new AgentDescriptor("test-v1", ModelAdapter.OBSERVATION_VERSION,
+                ModelAdapter.ACTION_VERSION, Optional.empty(), Optional.empty(), Optional.empty());
+        var adapter = new ModelAdapter(descriptor);
+        for (int seat = 0; seat <= 1; seat++) {
+            var original = position(street, seat, OPPONENT, BOARD);
+            var view = original.viewFor(seat);
+            var reference = adapter.prepare(view);
+            var features = reference.features();
+            assertEquals(OWN, features.holeCards());
+            assertEquals(view.board(), features.board());
+            assertEquals(view.history().events(), features.history());
+            assertEquals(view.pot(), features.pot());
+            assertEquals(view.legalActions(), features.legalActions());
+            assertEquals(view.buttonSeat(), features.buttonSeat());
+            assertEquals(view.config(), features.config());
+            assertEquals(view.stacks(), features.stacks());
+            assertEquals(view.streetBets(), features.streetBets());
+            assertEquals(view.lastRaiseIncrement(), features.lastRaiseIncrement());
+            assertEquals(view.history().header().startingStacks(), features.startingStacks());
+            assertEquals(seat, features.seat());
+            assertEquals(street, features.street());
+
+            var variants = variants(street, seat, original);
+            var renamed = position(street, seat, OPPONENT, BOARD,
+                    new HandMeta("other", List.of("X", "Y"), Optional.of(Instant.EPOCH)));
+            assertNotEquals(view.meta(), renamed.meta());
+            variants.add(renamed);
+            for (var variant : variants) {
+                var input = adapter.prepare(variant.viewFor(seat));
+                assertEquals(features, input.features());
+                assertEquals(reference.mask(), input.mask());
+                assertEquals(reference.actions(), input.actions());
+            }
+        }
+    }
+
+    private static List<HandState> variants(Street street, int seat, HandState original) {
         var variants = new ArrayList<HandState>();
         variants.add(position(street, seat, OTHER_HAND, BOARD));
         if (street != Street.RIVER) {
@@ -76,22 +129,20 @@ class AgentIsolationTest {
             variants.add(position(street, seat, OTHER_HAND, changed));
         }
 
-        for (long seed : List.of(7L, 42L, 4096L)) {
-            var reference = play(original, expected, factory.create(), seed);
-            for (var variant : variants) {
-                assertEquals(reference, play(variant, expected, factory.create(), seed));
-            }
-        }
+        return variants;
     }
 
     private static HandState position(Street street, int seat, List<Card> opponent, List<Card> board) {
+        return position(street, seat, opponent, board, new HandMeta("hand", List.of("A", "B")));
+    }
+
+    private static HandState position(Street street, int seat, List<Card> opponent, List<Card> board, HandMeta meta) {
         // With button 0 the engine deals to seat 1 first in each round.
         var first = seat == 1 ? OWN : opponent;
         var second = seat == 0 ? OWN : opponent;
         var order = new ArrayList<>(List.of(first.getFirst(), second.getFirst(), first.getLast(), second.getLast()));
         order.addAll(board);
-        var state = HandEngine.start(GameConfig.DEFAULT, new HandMeta("hand", List.of("A", "B")),
-                SeatChips.of(10_000, 10_000), 0, Deck.ordered(order));
+        var state = HandEngine.start(GameConfig.DEFAULT, meta, SeatChips.of(10_000, 10_000), 0, Deck.ordered(order));
 
         if (street == Street.PREFLOP) {
             state = seat == 0 ? state : HandEngine.apply(state, 0, Action.raiseTo(500));

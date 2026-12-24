@@ -38,8 +38,11 @@ public final class AgentRegistry {
     public void register(AgentFactory factory) {
         Objects.requireNonNull(factory, "factory");
         // Keep application callbacks outside the registry lock.
-        var entry = factory instanceof AgentFactory.Direct direct
-                ? direct : new AgentFactory.Direct(factory.descriptor(), factory::create);
+        var entry = switch (factory) {
+            case AgentFactory.Direct direct -> direct;
+            case AgentFactory.Model model -> model;
+            default -> new AgentFactory.Direct(factory.descriptor(), factory::create);
+        };
         String id = entry.descriptor().agentId();
         synchronized (this) {
             if (frozen) {

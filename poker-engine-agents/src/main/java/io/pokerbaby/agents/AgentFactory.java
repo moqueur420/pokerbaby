@@ -4,8 +4,8 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * Factory for synchronous decisions. Implement this interface or use
- * {@link Direct} with a constructor reference. A factory must support concurrent
+ * Factory for direct decisions or model evaluation. Use {@link Model} to expose
+ * separate preparation and resolution. A factory must support concurrent
  * calls and keep its configuration fixed for the duration of a run.
  */
 public interface AgentFactory {
@@ -21,6 +21,34 @@ public interface AgentFactory {
      * @return a fresh player
      */
     PokerAgent create();
+
+    /**
+     * Declares the model path before creating a player. A batch caller can
+     * create just the adapter without starting a local evaluator.
+     * @param descriptor fixed versions supported by the adapter
+     * @param evaluators supplies a local evaluator for each synchronous player
+     */
+    record Model(AgentDescriptor descriptor, Supplier<? extends SinglePositionEvaluator> evaluators)
+            implements AgentFactory {
+        /** Checks the schemas and the supplier before registration. */
+        public Model {
+            ModelAdapter.checkSchemas(descriptor);
+            Objects.requireNonNull(evaluators, "evaluators");
+        }
+
+        /**
+         * Creates an adapter owned by one participant.
+         * @return a fresh two-stage adapter
+         */
+        public ModelAdapter createAdapter() {
+            return new ModelAdapter(descriptor);
+        }
+
+        @Override
+        public PokerAgent create() {
+            return createAdapter().asAgent(evaluators.get());
+        }
+    }
 
     /**
      * Factory for direct, synchronous decisions. The supplier must support
