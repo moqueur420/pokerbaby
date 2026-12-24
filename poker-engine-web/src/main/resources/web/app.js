@@ -7,6 +7,13 @@ const streets = { PREFLOP: "Префлоп", FLOP: "Флоп", TURN: "Тёрн",
 const categories = { HIGH_CARD: "Старшая карта", ONE_PAIR: "Пара", TWO_PAIR: "Две пары", THREE_OF_A_KIND: "Тройка", STRAIGHT: "Стрит", FLUSH: "Флеш", FULL_HOUSE: "Фулл-хаус", FOUR_OF_A_KIND: "Каре", STRAIGHT_FLUSH: "Стрит-флеш" };
 const actionNames = { FOLD: "Фолд", CHECK: "Чек", CALL: "Колл", BET: "Бет", RAISE: "Рейз" };
 const suits = { s: "♠", h: "♥", d: "♦", c: "♣" };
+const bots = {
+    "heuristic-v1": ["Эвристический", "Чередует коллы, ставки и рейзы.", "M12 3v18M6 21h12M3 7l18-2M6 7l-4 8h8L6 7m12-2-4 8h8l-4-8"],
+    "calling-v1": ["Пассивный", "Всегда выбирает чек или колл.", "M3 9h15l-4-4M21 15H6l4 4"],
+    "tight-v1": ["Тайтовый", "Редко играет со слабой рукой.", "M12 2 3 6v5q1 7 9 11 8-4 9-11V6Z"],
+    "aggressive-v1": ["Агрессивный", "Часто ставит и повышает по минимуму.", "M14 2 4 14h7l-1 8 10-12h-7Z"],
+    "random-v1": ["Случайный", "Выбирает ход и размер ставки наугад.", "M3 6h2q4 0 7 6t7 6h2m-3-3 3 3-3 3M3 18h2q2 0 4-2m6-8q2-2 4-2h2m-3-3 3 3-3 3"]
+};
 let state = null;
 let busy = false;
 let range = null;
@@ -26,7 +33,7 @@ function tableState() {
     if (!replayData) return state;
     const step = replayData.steps[replayIndex];
     const history = replayData.events.slice(0, step.prefixEnd).filter(event => event.type !== "deal_hidden");
-    return { ...step.state, history };
+    return { ...step.state, history, matchSettings: replayData.matchSettings };
 }
 
 function nextBettingLevel(level, event) {
@@ -172,6 +179,8 @@ function lockControls() {
 
 function render() {
     const s = tableState();
+    const id = s.matchSettings.agentId;
+    $("bot-name").textContent = id ? `${bots[id][0]} · ${id.split("-").pop()}` : "Бот";
     range = s.legal.bet.min ? s.legal.bet : s.legal.raise.min ? s.legal.raise : null;
     $("blinds").textContent = `${chips(s.smallBlind)} / ${chips(s.bigBlind)}`;
     $("human-stack").textContent = chips(s.stacks[0]);
@@ -289,7 +298,7 @@ function renderResult() {
     if (!result.showdown && !won) $("result-detail").textContent = `Вы сбросили карты. ${netText}.`;
     if (state.matchOver) {
         $("result-title").textContent = state.stacks[0] > 0 ? "Матч за вами!" : "Этот матч за ботом";
-        $("result-detail").textContent = "Можно начать новый матч со стеками по 10 000.";
+        $("result-detail").textContent = `${netText}. Можно настроить новый матч.`;
     }
     $("next-button").textContent = state.matchOver ? "Сыграть ещё раз ↻" : "Следующая раздача →";
 }
@@ -406,7 +415,7 @@ async function request(command, fields = {}) {
 $("fold-button").addEventListener("click", () => request("action", { type: "FOLD" }));
 $("call-button").addEventListener("click", () => request("action", { type: state.legal.check ? "CHECK" : "CALL" }));
 $("raise-button").addEventListener("click", () => { if (validWager()) request("action", { type: state.legal.bet.min ? "BET" : "RAISE", to: String(wagerValue()) }); });
-$("next-button").addEventListener("click", () => request(state.matchOver ? "new" : "next"));
+$("next-button").addEventListener("click", () => state.matchOver ? openMatchForm() : request("next"));
 $("retry-button").addEventListener("click", () => request("state"));
 $("replay-open").addEventListener("click", () => request("replay", { hand: $("hand-select").value }));
 $("replay-exit").addEventListener("click", () => {
@@ -450,9 +459,60 @@ document.querySelectorAll("[data-preset]").forEach((button) => {
 });
 $("help-button").addEventListener("click", () => $("help-dialog").showModal());
 $("help-close").addEventListener("click", () => $("help-dialog").close());
-$("reset-button").addEventListener("click", () => $("reset-dialog").showModal());
+const matchForm = $("match-form");
+for (const [id, [name, description, path]] of Object.entries(bots)) {
+    const label = element("label", "bot-choice");
+    const radio = element("input");
+    radio.type = "radio";
+    radio.name = "agentId";
+    radio.value = id;
+    radio.required = true;
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const stroke = document.createElementNS(icon.namespaceURI, "path");
+    stroke.setAttribute("d", path);
+    icon.append(stroke);
+    const caption = element("span");
+    caption.append(element("strong", "", name), element("small", "", description));
+    label.append(icon, caption, radio);
+    $("bot-choices").append(label);
+}
+
+function openMatchForm() {
+    const settings = state.matchSettings;
+    $("opponents").hidden = $("opponents").disabled = !settings.agentId;
+    for (const [name, value] of Object.entries(settings)) {
+        matchForm.elements.namedItem(name).value = String(value);
+    }
+    matchForm.elements.bigBlind.setCustomValidity("");
+    $("reset-dialog").showModal();
+    $("reset-dialog").scrollTop = 0;
+}
+
+$("reset-button").addEventListener("click", openMatchForm);
+$("reset-close").addEventListener("click", () => $("reset-dialog").close());
 $("reset-cancel").addEventListener("click", () => $("reset-dialog").close());
-$("reset-confirm").addEventListener("click", () => { $("reset-dialog").close(); request("new"); });
+$("match-defaults").addEventListener("click", () => {
+    for (const input of matchForm.querySelectorAll('input[type="number"]')) input.value = input.defaultValue;
+    matchForm.elements.buttonSeat.value = "0";
+    matchForm.elements.bigBlind.setCustomValidity("");
+});
+matchForm.addEventListener("input", () => {
+    const { smallBlind, bigBlind } = matchForm.elements;
+    bigBlind.setCustomValidity(smallBlind.valueAsNumber > bigBlind.valueAsNumber
+        ? "Большой блайнд должен быть не меньше малого." : "");
+});
+matchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy || !state || !$("reset-dialog").open) return;
+    const fields = Object.fromEntries(new FormData(matchForm));
+    for (const input of matchForm.querySelectorAll('input[type="number"]')) {
+        fields[input.name] = String(input.valueAsNumber);
+    }
+    $("reset-dialog").close();
+    request("new", fields);
+});
 document.querySelectorAll("dialog").forEach((dialog) => {
     dialog.addEventListener("click", (event) => { if (event.target === dialog) { const box = dialog.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close(); } });
 });

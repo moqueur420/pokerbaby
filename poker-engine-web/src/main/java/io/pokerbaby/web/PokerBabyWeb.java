@@ -29,7 +29,8 @@ public final class PokerBabyWeb implements AutoCloseable {
     private final SessionStore sessions;
 
     PokerBabyWeb(int port) throws IOException {
-        this(port, () -> GameSession.DEFAULT_OPPONENT);
+        this(port, SessionStore.Settings.configured(), Clock.systemUTC(),
+                () -> new GameSession(new SecureRandom(), new SecureRandom()));
     }
 
     /**

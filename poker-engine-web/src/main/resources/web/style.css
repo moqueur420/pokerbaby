@@ -212,7 +212,8 @@ h1 {
 }
 
 .table-toolbar {
-    height:58px;
+    min-height:58px;
+    flex-wrap:wrap;
     display:flex;
     justify-content:space-between;
     align-items:center;
@@ -302,7 +303,8 @@ h1 {
     position:absolute;
     left:50%;
     transform:translateX(-50%);
-    width:190px;
+    width:max-content;
+    min-width:190px;
     z-index:2;
     text-align:center
 }
@@ -320,7 +322,7 @@ h1 {
     gap:10px;
     align-items:center;
     text-align:left;
-    padding:10px 12px;
+    padding:10px 19px 10px 12px;
     background:#17201e;
     border:1px solid #50604d;
     border-radius:9px;
@@ -373,6 +375,7 @@ h1 {
 
 .player-stack {
     display:block;
+    white-space:nowrap;
     font-size:17px;
     font-weight:600;
     line-height:1.4;
@@ -763,17 +766,26 @@ h1 {
     color:var(--gold)
 }
 
-input[type=number] {
+#wager {
     border:0;
     background:none;
     color:var(--text);
-    width:86px;
+    width:14ch;
+    min-width:86px;
+    max-width:14ch;
     text-align:right;
     font-size:20px;
     font-weight:600;
     font-variant-numeric:tabular-nums;
     appearance:textfield;
     -moz-appearance:textfield
+}
+
+@supports (field-sizing:content) {
+    #wager {
+        field-sizing:content;
+        width:auto
+    }
 }
 
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button {
@@ -842,6 +854,7 @@ input[type=range] {
 }
 
 .action-button span {
+    white-space:normal;
     font-weight:400;
     display:block;
     font-size:9px;
@@ -1271,6 +1284,198 @@ dialog dd {
     margin-top:23px
 }
 
+#reset-dialog {
+    max-width:790px;
+    max-height:calc(100dvh - 32px);
+    padding:20px 26px 24px;
+    overscroll-behavior:contain
+}
+
+#reset-dialog:has(#opponents[hidden]) {
+    max-width:440px
+}
+
+.match-columns {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));
+    gap:26px;
+    margin:15px 0 22px
+}
+
+#match-form fieldset {
+    margin:0;
+    padding:0;
+    border:0;
+    min-width:0
+}
+
+#opponents legend,#settings-title {
+    padding:0;
+    margin:0;
+    font-size:14px;
+    font-weight:600;
+    line-height:24px;
+    color:var(--green)
+}
+
+#match-defaults {
+    border:0;
+    background:none;
+    padding:0;
+    font-size:12px;
+    line-height:24px;
+    color:var(--gold)
+}
+
+#match-defaults:hover {
+    text-decoration:underline
+}
+
+.bot-choices,.match-amounts {
+    display:grid;
+    margin-top:12px;
+    gap:6px
+}
+
+.bot-choice,.button-seat label {
+    display:flex;
+    align-items:center;
+    cursor:pointer;
+    gap:12px;
+    border:1px solid #405249;
+    border-radius:8px;
+    background:#15211c;
+    padding:9px 12px
+}
+
+.bot-choice:hover,.button-seat label:hover {
+    border-color:#81a98a
+}
+
+.bot-choice:has(:checked),.button-seat label:has(:checked) {
+    background:#293f30;
+    border-color:#a6d8ac;
+    color:var(--green)
+}
+
+.bot-choice svg {
+    width:21px;
+    flex:none;
+    fill:none;
+    stroke:var(--gold);
+    stroke-linejoin:round;
+    stroke-linecap:round;
+    stroke-width:1.6
+}
+
+.bot-choice strong {
+    font-size:13px;
+    font-weight:600
+}
+
+.bot-choice small {
+    display:block;
+    color:#b5c5b9;
+    font-size:12px
+}
+
+#match-form input[type=radio] {
+    accent-color:var(--green);
+    margin:0;
+    width:16px;
+    height:16px;
+    flex:none;
+    cursor:pointer
+}
+
+#match-form .bot-choice input {
+    margin-left:auto
+}
+
+.match-amounts {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:14px 12px;
+    margin-bottom:18px
+}
+
+.match-amounts label,.button-seat legend {
+    color:#c0cec3;
+    font-size:13px;
+    padding:0
+}
+
+.match-amounts input {
+    display:block;
+    width:100%;
+    background:#101a17;
+    border:1px solid #405249;
+    border-radius:7px;
+    padding:10px;
+    color:var(--text);
+    font-size:16px;
+    margin-top:5px;
+    font-variant-numeric:tabular-nums;
+    appearance:textfield
+}
+
+.match-amounts input:user-invalid {
+    border-color:var(--red)
+}
+
+.button-seat>div {
+    display:flex;
+    gap:12px;
+    margin-top:6px
+}
+
+.button-seat label {
+    flex:1;
+    justify-content:center;
+    font-size:13px;
+    min-height:44px;
+    gap:8px
+}
+
+.match-footer {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:14px;
+    padding-top:18px;
+    border-top:1px solid #405249
+}
+
+#match-form p {
+    margin:0;
+    color:#b5c5b9;
+    line-height:1.5;
+    font-size:12px
+}
+
+#match-form .button-hint {
+    margin-top:12px
+}
+
+.match-footer .dialog-actions {
+    margin:0 0 0 auto;
+    flex-direction:row
+}
+
+@media(max-width:720px) {
+    #reset-dialog {max-width:440px;padding:12px 16px 16px}
+    .match-columns {gap:14px;margin:6px 0 12px}
+    .bot-choices,.match-amounts {margin-top:6px;gap:4px}
+    .bot-choice {padding:5px 9px;gap:8px}
+    .bot-choice small {font-size:11px}
+    .match-amounts {gap:7px;margin-bottom:10px}
+    .match-amounts label {font-size:12px}
+    .match-amounts input {padding:8px 6px}
+    #match-form .button-hint {margin-top:6px}
+    .match-footer {padding-top:10px;gap:8px}
+    .match-footer .dialog-actions {width:100%}
+    .match-footer .primary-button {flex:1}
+}
+
 @keyframes deal {
     from {
         opacity:0;
@@ -1453,8 +1658,8 @@ dialog dd {
         margin-bottom:3px
     }
     .table-toolbar {
-        height:49px;
-        padding:0 12px
+        min-height:49px;
+        padding:6px 12px
     }
     .table-title {
         font-size:10px;
@@ -1517,10 +1722,10 @@ dialog dd {
         bottom:19px
     }
     .seat {
-        width:169px
+        min-width:169px
     }
     .player-panel {
-        padding:8px 11px;
+        padding:8px 17px 8px 11px;
         min-height:58px
     }
     .avatar {
@@ -1581,6 +1786,9 @@ dialog dd {
     }
     .wager-controls {
         padding:14px
+    }
+    #wager {
+        font-size:17px
     }
     .hand-result {
         flex-direction:column;

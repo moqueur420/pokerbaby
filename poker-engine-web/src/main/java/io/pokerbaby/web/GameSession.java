@@ -24,14 +24,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
 
 final class GameSession {
-    static final AgentFactory DEFAULT_OPPONENT = defaultOpponent();
+    private static final AgentRegistry STANDARD = standardOpponents();
+    static final AgentFactory DEFAULT_OPPONENT = STANDARD.require("heuristic-v1");
+    private static final Set<String> SETTINGS = Set.of("agentId", "humanStack", "botStack",
+            "smallBlind", "bigBlind", "buttonSeat");
+    private static final Set<String> TARGET = Set.of("matchId", "handId", "version");
     private final RandomGenerator decks;
     private final RandomGenerator decisions;
-    private final AgentFactory opponentFactory;
+    private final Optional<AgentFactory> fixedOpponent;
+    private Map<String, Object> matchSettings;
     private PokerAgent opponent;
     private MatchState match;
     private HandState hand;
@@ -50,22 +57,26 @@ final class GameSession {
         return replayComputations;
     }
 
-    private static AgentFactory defaultOpponent() {
+    private static AgentRegistry standardOpponents() {
         var registry = AgentRegistry.standard();
         registry.freeze();
-        return registry.require("heuristic-v1");
+        return registry;
     }
 
     GameSession(RandomGenerator decks, RandomGenerator decisions) {
-        this(decks, decisions, DEFAULT_OPPONENT);
+        this(decks, decisions, Optional.empty());
     }
 
     GameSession(RandomGenerator decks, RandomGenerator decisions, AgentFactory opponentFactory) {
+        this(decks, decisions, Optional.of(opponentFactory));
+    }
+
+    private GameSession(RandomGenerator decks, RandomGenerator decisions, Optional<AgentFactory> fixedOpponent) {
         this.decks = Objects.requireNonNull(decks, "decks");
         this.decisions = Objects.requireNonNull(decisions, "decisions");
         if (decks == decisions) throw new IllegalArgumentException("Separate deck and agent streams required");
-        this.opponentFactory = Objects.requireNonNull(opponentFactory, "opponentFactory");
-        reset();
+        this.fixedOpponent = fixedOpponent;
+        reset(Map.of());
         remember();
     }
 
@@ -75,6 +86,7 @@ final class GameSession {
         LegalActions legal = view.legalActions();
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("matchId", match.matchId());
+        state.put("matchSettings", matchSettings);
         state.put("handId", hand.history().header().meta().handId());
         state.put("version", version);
         state.put("handNumber", handNumber);
@@ -119,14 +131,15 @@ final class GameSession {
         if (cached == null || !cached.key().equals(key)) {
             ReplayResult replay = HandReplayer.replay(target.history());
             replayComputations++;
-            cached = new CachedReplay(key, replay, replayResponse(key.matchId(), number, version, target, replay));
+            cached = new CachedReplay(key, replay,
+                    replayResponse(key.matchId(), number, version, target, replay, matchSettings));
         }
         return cached;
     }
 
     static Map<String, Object> replayResponse(String matchId, long number, long version,
-                                               HandState hand, ReplayResult replay) {
-        return Map.of("matchId", matchId, "handId", hand.meta().handId(),
+                                               HandState hand, ReplayResult replay, Map<String, Object> settings) {
+        return Map.of("matchId", matchId, "handId", hand.meta().handId(), "matchSettings", settings,
                 "version", version, "handNumber", number, "outcomeVerified", replay.outcomeVerified(),
                 "events", hand.history().events().stream().map(GameSession::visibleEvent).toList(),
                 "steps", replay.steps().stream().map(step -> replayStep(hand, number, step)).toList());
@@ -193,8 +206,11 @@ final class GameSession {
             throw new TableConflict("STALE_VERSION", "Стол изменился. Выберите ход заново.");
         }
         if (!command.equals("resume")) verifyHand(hand, handId);
+        if (!command.equals("new") && fields.keySet().stream().anyMatch(SETTINGS::contains)) {
+            throw new IllegalArgumentException("Match settings require a new match");
+        }
         switch (command) {
-            case "new" -> reset();
+            case "new" -> reset(fields);
             case "next" -> {
                 if (!hand.isComplete() || match.isOver()) {
                     throw new TableConflict("STATE_CONFLICT", "Следующая раздача пока недоступна.");
@@ -266,15 +282,55 @@ final class GameSession {
         }
     }
 
-    private void reset() {
+    private static long chips(Map<String, String> fields, String name, long fallback) {
+        if (!fields.containsKey(name)) return fallback;
+        String value = fields.get(name);
+        if (!value.matches("[0-9]+")) throw new IllegalArgumentException(name);
+        return Long.parseLong(value);
+    }
+
+    private static MatchState newMatch(Map<String, String> fields) {
+        for (String name : fields.keySet()) {
+            if (!SETTINGS.contains(name) && !TARGET.contains(name)) {
+                throw new IllegalArgumentException("Unknown match setting");
+            }
+        }
+        GameConfig config = new GameConfig(chips(fields, "smallBlind", GameConfig.DEFAULT.smallBlind()),
+                chips(fields, "bigBlind", GameConfig.DEFAULT.bigBlind()));
+        SeatChips stacks = SeatChips.of(chips(fields, "humanStack", SeatChips.DEFAULT_STACK),
+                chips(fields, "botStack", SeatChips.DEFAULT_STACK));
+        int button = switch (fields.getOrDefault("buttonSeat", "0")) {
+            case "0" -> 0;
+            case "1" -> 1;
+            default -> throw new IllegalArgumentException("buttonSeat");
+        };
+        return MatchState.start(UUID.randomUUID().toString(), List.of("human", "bot"),
+                config, stacks, button);
+    }
+
+    private void reset(Map<String, String> fields) {
+        if (fixedOpponent.isPresent() && fields.containsKey("agentId")) {
+            throw new IllegalArgumentException("Server-selected opponent");
+        }
+        AgentFactory factory = fixedOpponent.orElseGet(() ->
+                STANDARD.require(fields.getOrDefault("agentId", DEFAULT_OPPONENT.descriptor().agentId())));
+        MatchState start = newMatch(fields);
+        Map<String, Object> settings = new LinkedHashMap<>();
+        if (fixedOpponent.isEmpty()) settings.put("agentId", factory.descriptor().agentId());
+        settings.put("humanStack", start.stacks().get(0));
+        settings.put("botStack", start.stacks().get(1));
+        settings.put("smallBlind", start.config().smallBlind());
+        settings.put("bigBlind", start.config().bigBlind());
+        settings.put("buttonSeat", start.buttonSeat());
         PokerAgent fresh;
         try {
-            fresh = Objects.requireNonNull(opponentFactory.create(), "opponent");
+            fresh = Objects.requireNonNull(factory.create(), "opponent");
         } catch (RuntimeException failure) {
             throw new IllegalStateException("Could not create opponent", failure);
         }
-        startHand(MatchState.start(UUID.randomUUID().toString(), List.of("human", "bot"),
-                GameConfig.DEFAULT, SeatChips.of(10_000, 10_000), 0), fresh);
+        // The bot may act first. Keep the old match and its archive until that turn succeeds.
+        startHand(start, fresh);
+        matchSettings = Map.copyOf(settings);
         savedHands.clear();
     }
 
