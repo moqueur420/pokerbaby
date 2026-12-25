@@ -21,13 +21,17 @@ final class BlockScheduler {
     private volatile SimulationException failure;
 
     void run(RunConfig config, Worker worker, Coordinator coordinator) {
+        run(config, 0, worker, coordinator);
+    }
+
+    void run(RunConfig config, long nextBlock, Worker worker, Coordinator coordinator) {
         var factory = Thread.ofPlatform().name("pokerbaby-sim-", 0).factory();
         try (var pool = Executors.newFixedThreadPool(config.threads(), factory)) {
             var completions = new ExecutorCompletionService<Block.Prepared>(pool);
             try {
                 long count = Math.ceilDiv(config.units(), config.blockSize());
-                long issued = 0;
-                long committed = 0;
+                long issued = nextBlock;
+                long committed = nextBlock;
                 var ready = new HashMap<Long, Block.Prepared>();
                 while (committed < count) {
                     // Count pending, running AND already finished blocks against the same window.

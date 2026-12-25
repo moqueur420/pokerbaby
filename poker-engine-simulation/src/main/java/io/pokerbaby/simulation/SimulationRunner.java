@@ -90,20 +90,79 @@ public final class SimulationRunner {
         SimulationException.checkInterrupted();
         RunConfig config = RunConfig.load(configFile, registry);
         if (batch != null) batch.validate(config, registry);
-        RunManifest manifest;
         try {
-            manifest = new RunManifest(directory, config, registry, batch, experience);
-            RunFiles.reserve(directory);
+            var manifest = new RunManifest(directory, config, registry, batch, experience);
+            var lock = RunLock.acquire(directory, true);
+            try (lock) {
+                return execute(directory, manifest, registry, batch, experience, null);
+            }
         } catch (IOException ex) {
             throw SimulationException.io(ex);
         }
+    }
+
+    /**
+     * Continues an interrupted standard run with its last worker count.
+     * @param directory existing run directory
+     * @return counts and digest of the complete series
+     * @throws SimulationException on invalid, incompatible, corrupt or completed input
+     */
+    public static Result resume(Path directory) {
+        return resume(directory, null, AgentRegistry.standard(), null, null);
+    }
+
+    /**
+     * Continues a standard run with a new number of workers.
+     * @param directory existing run directory
+     * @param threads positive worker count up to 256
+     * @return counts and digest of the complete series
+     * @throws SimulationException on invalid input or execution failure
+     */
+    public static Result resume(Path directory, int threads) {
+        return resume(directory, threads, AgentRegistry.standard(), null, null);
+    }
+
+    /**
+     * Verifies the saved run and resumes at its first uncommitted block.
+     * The entire prefix is read and checked before any new players are created.
+     * @param directory interrupted or failed run directory
+     * @param threads new worker count, or null to keep the previous count
+     * @param registry factories with the original versions and checksums
+     * @param batch optional compatible evaluation service and new limits
+     * @param experience original sink schema and settings, or null if disabled
+     * @return counts and digest of the entire series, including the verified prefix
+     * @throws SimulationException if the run is busy, completed, incompatible, corrupt or fails
+     */
+    public static Result resume(Path directory, Integer threads, AgentRegistry registry, BatchOptions batch,
+                                ExperienceSink.Factory experience) {
+        SimulationException.checkInterrupted();
+        if (threads != null && (threads < 1 || threads > 256)) {
+            throw new SimulationException(2, "Invalid threads", null);
+        }
+        try {
+            var lock = RunLock.acquire(directory, false);
+            try (lock) {
+                var manifest = RunManifest.resume(directory, threads, registry, batch, experience);
+                if (batch != null) batch.validate(manifest.config(), registry);
+                var prefix = manifest.loadCheckpoint();
+                prefix.verify(directory, manifest);
+                return execute(directory, manifest, registry, batch, experience, prefix);
+            }
+        } catch (IOException ex) {
+            throw SimulationException.io(ex);
+        }
+    }
+
+    private static Result execute(Path directory, RunManifest manifest, AgentRegistry registry, BatchOptions batch,
+                                  ExperienceSink.Factory experience, Checkpoint prefix) {
+        RunConfig config = manifest.config();
         try {
             manifest.publish("RUNNING");
             Result result;
-            try (var output = new RunOutput(config, directory, manifest);
+            try (var output = new RunOutput(config, directory, manifest, prefix);
                  var service = batch == null ? null : new BatchService(batch, config)) {
                 var player = new UnitPlayer(config, registry);
-                new BlockScheduler().run(config,
+                new BlockScheduler().run(config, output.nextBlock(),
                         block -> block.play(config, player, directory, service, experience), output::accept);
                 result = output.finish();
             }

@@ -39,6 +39,7 @@ class SummaryTest {
         var persisted = Json.parse(RunFiles.json(totals.fields()));
         assertEquals(expected.negate(), persisted.get("netA"));
         assertEquals(expected, persisted.get("netB"));
+        assertEquals(totals.fields(), Summary.from(persisted).fields());
         assertEquals(config.units(), totals.zeroDecisionHands);
     }
 

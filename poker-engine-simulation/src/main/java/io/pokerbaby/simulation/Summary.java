@@ -52,10 +52,11 @@ final class Summary {
             default -> hands == units;
         };
         if (units != expectedUnits || !validHands || winsA < 0 || winsB < 0 || ties < 0
-                || winsA + winsB + ties != hands || showdowns < 0 || zeroDecisionHands < 0
+                || winsA > hands || winsB > hands || ties > hands || winsA + winsB + ties != hands || showdowns < 0 || zeroDecisionHands < 0
                 || decisions < hands - zeroDecisionHands || decisions > hands * RunConfig.ACTION_LIMIT
                 || matchesWonA < 0 || matchesWonB < 0 || matchesLimited < 0
                 || netA.add(netB).signum() != 0 || showdowns > hands || zeroDecisionHands > hands
+                || matchesWonA > units || matchesWonB > units || matchesLimited > units
                 || matchesWonA + matchesWonB + matchesLimited != (config.mode().equals("match") ? units : 0)) {
             throw new SimulationException(4, "Inconsistent summary", null);
         }
@@ -77,6 +78,28 @@ final class Summary {
         values.put("matchesWonB", matchesWonB);
         values.put("matchesLimited", matchesLimited);
         return values;
+    }
+
+    static Summary from(Map<String, Object> values) {
+        var summary = new Summary();
+        summary.units = Json.number(values, "units");
+        summary.hands = Json.number(values, "hands");
+        summary.decisions = Json.number(values, "decisions");
+        summary.zeroDecisionHands = Json.number(values, "zeroDecisionHands");
+        summary.showdowns = Json.number(values, "showdowns");
+        summary.winsA = Json.number(values, "winsA");
+        summary.winsB = Json.number(values, "winsB");
+        summary.ties = Json.number(values, "ties");
+        if (!(values.get("netA") instanceof BigInteger a) || !(values.get("netB") instanceof BigInteger b)) {
+            throw new IllegalArgumentException("Invalid chip totals");
+        }
+        summary.netA = a;
+        summary.netB = b;
+        summary.matchesWonA = Json.number(values, "matchesWonA");
+        summary.matchesWonB = Json.number(values, "matchesWonB");
+        summary.matchesLimited = Json.number(values, "matchesLimited");
+        if (!values.keySet().equals(summary.fields().keySet())) throw new IllegalArgumentException("Summary fields");
+        return summary;
     }
 
     void merge(Summary block) {

@@ -53,9 +53,18 @@ public final class SimulationCli {
             switch (args[0]) {
                 case "run" -> {
                     var opts = options(args, Set.of("--config", "--out"));
-                    var result = SimulationRunner.run(Path.of(opts.get("--config")), Path.of(opts.get("--out")));
-                    out.println("units=" + result.units() + " hands=" + result.hands() + " decisions="
-                            + result.decisions() + " results.sha256=" + result.resultsSha256());
+                    report(SimulationRunner.run(Path.of(opts.get("--config")), Path.of(opts.get("--out"))), out);
+                }
+                case "resume" -> {
+                    var opts = options(args, args.length == 3 ? Set.of("--out") : Set.of("--out", "--threads"));
+                    Path directory = Path.of(opts.get("--out"));
+                    if (opts.containsKey("--threads")) {
+                        long threads = RunConfig.decimal(opts.get("--threads"), "threads");
+                        if (threads < 1 || threads > 256) throw new IllegalArgumentException("Invalid threads");
+                        report(SimulationRunner.resume(directory, (int) threads), out);
+                    } else {
+                        report(SimulationRunner.resume(directory), out);
+                    }
                 }
                 case "reproduce" -> {
                     var opts = options(args, Set.of("--out", "--unit"));
@@ -83,6 +92,11 @@ public final class SimulationCli {
         }
     }
 
+    private static void report(SimulationRunner.Result result, PrintStream out) {
+        out.println("units=" + result.units() + " hands=" + result.hands() + " decisions="
+                + result.decisions() + " results.sha256=" + result.resultsSha256());
+    }
+
     private static Map<String, String> options(String[] args, Set<String> names) {
         if (args.length != 1 + names.size() * 2) throw usage();
         var values = new HashMap<String, String>();
@@ -98,8 +112,8 @@ public final class SimulationCli {
     }
 
     private static IllegalArgumentException usage() {
-        return new IllegalArgumentException("Usage: run --config FILE --out DIR | reproduce --out DIR --unit K"
-                + " | verify --input FILE");
+        return new IllegalArgumentException("Usage: run --config FILE --out DIR | resume --out DIR [--threads N]"
+                + " | reproduce --out DIR --unit K | verify --input FILE");
     }
 
     private static void verify(Path file, PrintStream out) throws IOException {

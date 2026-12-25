@@ -114,6 +114,11 @@ record RunConfig(String mode, long units, long seed, String agentA, String agent
         }
     }
 
+    RunConfig withThreads(int count) {
+        return new RunConfig(mode, units, seed, agentA, agentB, stacks, buttonSeat, blinds, count, blockSize,
+                history, sampleEvery, maxHandsPerMatch);
+    }
+
     boolean export(long unit) {
         return history.equals("all") || history.equals("sample") && unit % sampleEvery == 0;
     }

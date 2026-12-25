@@ -31,12 +31,17 @@ public final class BatchExample implements BatchEvaluator {
     }
 
     public static void main(String[] args) {
+        if (args.length < 1 || args.length > 2 || args.length == 2 && !args[1].equals("--resume")) {
+            throw new IllegalArgumentException("Expected DIRECTORY [--resume]");
+        }
         var registry = AgentRegistry.standard();
         registry.register(new AgentFactory.Model(MODEL, () -> LOCAL));
         var batch = new BatchOptions(new BatchExample(), 16, 8, 5, 5000);
         var sink = ExperienceSink.ndjson();
         Path directory = Path.of(args[0]);
-        var result = SimulationRunner.run(Path.of("examples/simulation/batch.json"), directory, registry, batch, sink);
+        var result = args.length == 2
+                ? SimulationRunner.resume(directory, 4, registry, batch, sink)
+                : SimulationRunner.run(Path.of("examples/simulation/batch.json"), directory, registry, batch, sink);
         System.out.println(result);
         SimulationRunner.reproduce(directory, 0, System.out, registry, batch);
     }

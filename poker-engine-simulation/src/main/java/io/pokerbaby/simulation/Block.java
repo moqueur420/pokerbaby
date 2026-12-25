@@ -103,13 +103,20 @@ record Block(long number, long from, long to) {
 
     record Part(long bytes, String sha256) {
         void copyChecked(Path source, OutputStream target) throws IOException {
+            if (!Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Missing part: " + source.getFileName());
+            }
             var digest = Pb1.sha256();
             long copied = 0;
             try (var input = new DigestInputStream(Files.newInputStream(source), digest)) {
                 byte[] buffer = new byte[16384];
                 for (int n; (n = input.read(buffer)) != -1;) {
                     SimulationException.checkInterrupted();
-                    target.write(buffer, 0, n);
+                    try {
+                        target.write(buffer, 0, n);
+                    } catch (IOException error) {
+                        throw SimulationException.io(error);
+                    }
                     copied += n;
                 }
             }
