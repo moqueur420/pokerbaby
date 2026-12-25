@@ -4,8 +4,10 @@ import io.pokerbaby.agents.AgentDescriptor;
 import io.pokerbaby.agents.AgentFactory;
 import io.pokerbaby.agents.AgentRegistry;
 import io.pokerbaby.agents.ModelAdapter;
+import io.pokerbaby.agents.PokerAgent;
 import io.pokerbaby.agents.SinglePositionEvaluator;
 import io.pokerbaby.engine.Action;
+import io.pokerbaby.engine.json.HandHistoryJson;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -91,6 +93,43 @@ class RunnerFailureTest {
             return SinglePositionEvaluator.uniform(version);
         }));
         return registry;
+    }
+
+    @Test
+    void writingAHistoricalHandPreservesTheCoordinatesOfTheFailure() throws IOException {
+        var match = config(settings("match", Map.of("agentA", "calling-v1", "agentB", "calling-v1")));
+        var player = new UnitPlayer(match, AgentRegistry.standard());
+        var disk = assertThrows(SimulationException.class, () -> player.play(1, new Summary(), (unit, history) -> {
+            if (history.header().meta().handId().endsWith("-h2")) throw new IOException("out of space");
+        }));
+        assertEquals(5, disk.code());
+        assertEquals(1L, disk.diagnostic("test").get("unit"));
+        assertEquals(1L, disk.diagnostic("test").get("handIndex"));
+
+        var invalid = resource("invalid/payout.json");
+        var history = assertThrows(SimulationException.class, () -> player.play(0, new Summary(), (unit, hand) ->
+                HandHistoryJson.readCompleted(invalid)));
+        assertEquals(4, history.code());
+        assertEquals(7, history.diagnostic("test").get("eventNumber"));
+        assertEquals(0L, history.diagnostic("test").get("handIndex"));
+    }
+
+    @Test
+    void factoriesCannotFailSilentlyOrShareBothPlayers() throws IOException {
+        var config = config(settings("pairs", Map.of("agentA", "own", "agentB", "own")));
+        for (boolean broken : new boolean[]{true, false}) {
+            var registry = new AgentRegistry();
+            PokerAgent singleton = (v, r) -> fail("No actions");
+            registry.register(new AgentFactory.Direct(AgentDescriptor.standard("own"), () -> {
+                if (broken) throw new IllegalStateException("private data");
+                return singleton;
+            }));
+            var player = new UnitPlayer(config, registry);
+            var failure = assertThrows(SimulationException.class, () -> player.firstHand(0));
+            assertEquals(3, failure.code());
+            assertEquals(broken ? "A" : "B", failure.diagnostic("test").get("actor"));
+            assertFalse(failure.description().contains("private data"));
+        }
     }
 
     @Test

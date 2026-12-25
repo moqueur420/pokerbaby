@@ -3,11 +3,15 @@ package io.pokerbaby.simulation;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.List;
 import java.security.DigestOutputStream;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
@@ -21,12 +25,16 @@ final class RunOutput implements AutoCloseable {
     private final DigestOutputStream hashes = new DigestOutputStream(OutputStream.nullOutputStream(), Pb1.sha256());
     private final Path temporaryHistory;
     private final OutputStream histories;
+    private final RunManifest manifest;
     private long nextBlock;
+    private Map<String, Object> lastBlock;
 
-    RunOutput(RunConfig config, Path directory) throws IOException {
+    RunOutput(RunConfig config, Path directory, RunManifest manifest) throws IOException {
+        this.manifest = manifest;
         this.config = config;
         this.directory = directory;
         Files.createDirectory(directory.resolve("blocks"));
+        manifest.checkpoint(0, totals, null);
         temporaryHistory = directory.resolve(".hands.tmp");
         histories = config.history().equals("none") ? OutputStream.nullOutputStream()
                 : new BufferedOutputStream(Files.newOutputStream(temporaryHistory, CREATE_NEW));
@@ -39,6 +47,12 @@ final class RunOutput implements AutoCloseable {
             throw new SimulationException(4, "Unexpected block: " + prepared.block().number(), null);
         }
         prepared.totals().validate(config, block.to() - block.from());
+        var names = config.history().equals("none") ? Set.of("hashes.bin", "summary.json")
+                : Set.of("hashes.bin", "summary.json", "hands.ndjson");
+        if (!prepared.parts().keySet().equals(names)
+                || prepared.parts().get("hashes.bin").bytes() != 32L * prepared.totals().hands) {
+            throw new SimulationException(4, "Invalid block files: " + nextBlock, null);
+        }
         Path source = block.staging(directory);
         for (var entry : prepared.parts().entrySet()) {
             OutputStream destination = switch (entry.getKey()) {
@@ -48,9 +62,23 @@ final class RunOutput implements AutoCloseable {
             };
             entry.getValue().copyChecked(source.resolve(entry.getKey()), destination);
         }
-        Files.write(source.resolve("block.json"), RunFiles.json(prepared.metadata()), CREATE_NEW);
-        Files.move(source, directory.resolve("blocks").resolve(Long.toString(nextBlock)), ATOMIC_MOVE);
+        // Link metadata rather than retaining an ever-growing list of completed blocks.
+        var metadata = prepared.metadata();
+        metadata.put("previous", lastBlock);
+        byte[] bytes = RunFiles.json(metadata);
+        RunFiles.write(source.resolve("block.json"), bytes);
+        SimulationException.checkInterrupted();
+        Path target = directory.resolve("blocks").resolve(Long.toString(nextBlock));
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new FileAlreadyExistsException(target.toString());
+        }
+        RunFiles.moveWithRetry(() -> Files.move(source, target, ATOMIC_MOVE));
+        var reference = new LinkedHashMap<String, Object>();
+        reference.put("file", "blocks/" + nextBlock + "/block.json");
+        reference.put("sha256", Block.hex(Pb1.sha256().digest(bytes)));
         totals.merge(prepared.totals());
+        manifest.checkpoint(nextBlock + 1, totals, reference);
+        lastBlock = reference;
         nextBlock++;
     }
 
@@ -59,7 +87,8 @@ final class RunOutput implements AutoCloseable {
         totals.validate(config, config.units());
         histories.close();
         if (!config.history().equals("none")) {
-            Files.move(temporaryHistory, directory.resolve("hands.ndjson"), ATOMIC_MOVE);
+            RunFiles.sync(temporaryHistory);
+            RunFiles.moveWithRetry(() -> Files.move(temporaryHistory, directory.resolve("hands.ndjson"), ATOMIC_MOVE));
         }
         String digest = Block.hex(hashes.getMessageDigest().digest());
         RunFiles.write(directory.resolve("summary.json"), RunFiles.json(totals.fields()));

@@ -58,6 +58,7 @@ record Block(long number, long from, long to) {
         if (export) {
             parts.put("hands.ndjson", new Part(Files.size(temp.resolve("hands.ndjson")), hex(historyDigest.digest())));
         }
+        for (String file : parts.keySet()) RunFiles.sync(temp.resolve(file));
         return new Prepared(this, totals, parts);
     }
 
@@ -77,7 +78,12 @@ record Block(long number, long from, long to) {
             fields.put("to", block.to);
             fields.put("hands", totals.hands);
             var files = new LinkedHashMap<String, Object>();
-            parts.forEach((name, part) -> files.put(name, Map.of("bytes", part.bytes, "sha256", part.sha256)));
+            parts.forEach((name, part) -> {
+                var info = new LinkedHashMap<String, Object>();
+                info.put("bytes", part.bytes);
+                info.put("sha256", part.sha256);
+                files.put(name, info);
+            });
             fields.put("files", files);
             return fields;
         }

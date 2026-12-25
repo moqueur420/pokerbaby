@@ -51,7 +51,10 @@ final class Summary {
             case "paired" -> hands == 2 * units;
             default -> hands == units;
         };
-        if (units != expectedUnits || !validHands || winsA + winsB + ties != hands
+        if (units != expectedUnits || !validHands || winsA < 0 || winsB < 0 || ties < 0
+                || winsA + winsB + ties != hands || showdowns < 0 || zeroDecisionHands < 0
+                || decisions < hands - zeroDecisionHands || decisions > hands * RunConfig.ACTION_LIMIT
+                || matchesWonA < 0 || matchesWonB < 0 || matchesLimited < 0
                 || netA.add(netB).signum() != 0 || showdowns > hands || zeroDecisionHands > hands
                 || matchesWonA + matchesWonB + matchesLimited != (config.mode().equals("match") ? units : 0)) {
             throw new SimulationException(4, "Inconsistent summary", null);

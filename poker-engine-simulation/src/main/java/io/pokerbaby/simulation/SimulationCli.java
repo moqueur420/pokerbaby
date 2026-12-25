@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 /** Command-line entry point for the simulation distribution. */
 public final class SimulationCli {
@@ -21,7 +22,28 @@ public final class SimulationCli {
      * @param args command and named options
      */
     public static void main(String[] args) {
-        int status = execute(args, System.out, System.err);
+        Thread controller = Thread.currentThread();
+        var finished = new CountDownLatch(1);
+        var interrupt = Thread.ofPlatform().name("pokerbaby-interrupt").unstarted(() -> {
+            controller.interrupt();
+            try {
+                finished.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        Runtime.getRuntime().addShutdownHook(interrupt);
+        int status;
+        try {
+            status = execute(args, System.out, System.err);
+        } finally {
+            finished.countDown();
+            try {
+                Runtime.getRuntime().removeShutdownHook(interrupt);
+            } catch (IllegalStateException shuttingDown) {
+                // A termination signal already started the hook.
+            }
+        }
         if (status != 0) System.exit(status);
     }
 

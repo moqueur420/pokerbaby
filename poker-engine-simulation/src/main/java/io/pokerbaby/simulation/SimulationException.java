@@ -104,8 +104,14 @@ public final class SimulationException extends RuntimeException {
     }
 
     static SimulationException io(IOException cause) {
-        if (Thread.currentThread().isInterrupted()) return new SimulationException(130, "Interrupted", cause);
-        return new SimulationException(5, "I/O error: " + cause.getMessage(), cause);
+        return io(cause, null, null, null);
+    }
+
+    static SimulationException io(IOException cause, Long unit, Integer leg, Long hand) {
+        boolean interrupted = Thread.currentThread().isInterrupted();
+        String message = interrupted ? "Interrupted"
+                : "I/O error (" + cause.getClass().getSimpleName() + "): " + cause.getMessage();
+        return new SimulationException(interrupted ? 130 : 5, message, cause, unit, leg, hand, null, null, null);
     }
 
     static void checkInterrupted() {

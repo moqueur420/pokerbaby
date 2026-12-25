@@ -24,11 +24,15 @@ sourceSets.test {
     resources.srcDir(rootProject.file("examples/p0"))
 }
 
-val revision = providers.exec {
-    workingDir(rootProject.projectDir)
-    commandLine("git", "rev-parse", "HEAD")
-    isIgnoreExitValue = true
-}.standardOutput.asText.map { it.trim().ifEmpty { "unknown" } }
+val revision = if (rootProject.file(".git").exists()) {
+    providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-parse", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim().ifEmpty { "unknown" } }
+} else {
+    providers.provider { "unknown" }
+}
 
 tasks.processResources {
     inputs.property("revision", revision)

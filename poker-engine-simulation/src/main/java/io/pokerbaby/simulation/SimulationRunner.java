@@ -71,12 +71,9 @@ public final class SimulationRunner {
         try {
             manifest.publish("RUNNING");
             Result result;
-            try (var output = new RunOutput(config, directory)) {
+            try (var output = new RunOutput(config, directory, manifest)) {
                 var player = new UnitPlayer(config, registry);
-                long count = Math.ceilDiv(config.units(), config.blockSize());
-                for (long b = 0; b < count; b++) {
-                    output.accept(Block.at(config, b).play(config, player, directory));
-                }
+                new BlockScheduler().run(config, block -> block.play(config, player, directory), output::accept);
                 result = output.finish();
             }
             SimulationException.checkInterrupted();
@@ -139,10 +136,6 @@ public final class SimulationRunner {
         var config = new RunConfig("match", 1, seed, "random-v1", "random-v1",
                 SeatChips.of(10_000, 10_000), 0, GameConfig.DEFAULT, 1, 1, "all", 0, maxHands);
         var player = new UnitPlayer(config, AgentRegistry.standard());
-        try {
-            return player.match(0, new Summary(), (unit, history) -> output.accept(history));
-        } catch (IOException impossible) {
-            throw new AssertionError(impossible);
-        }
+        return player.match(0, new Summary(), (unit, history) -> output.accept(history));
     }
 }

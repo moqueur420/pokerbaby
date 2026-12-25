@@ -8,6 +8,7 @@ import io.pokerbaby.engine.HandHistory;
 import io.pokerbaby.engine.HandMeta;
 import io.pokerbaby.engine.HandResult;
 import io.pokerbaby.engine.MatchState;
+import io.pokerbaby.engine.json.HistoryFormatException;
 
 import java.io.IOException;
 import java.util.List;
@@ -39,16 +40,16 @@ final class UnitPlayer {
         this.decks = decks;
     }
 
-    void play(long unit, Summary totals, Output output) throws IOException {
+    void play(long unit, Summary totals, Output output) {
         validate(unit);
         if (config.mode().equals("match")) {
             totals.match(match(unit, totals, output));
         } else {
             var seeds = Pb1.seeds(config, unit, 0);
-            settle(unit, 0, single(unit, 0, seeds), totals, output);
+            settle(unit, 0, 0, single(unit, 0, seeds), totals, output);
             if (config.mode().equals("paired")) {
                 SimulationException.checkInterrupted();
-                settle(unit, 1, single(unit, 1, seeds), totals, output);
+                settle(unit, 1, 0, single(unit, 1, seeds), totals, output);
             }
         }
         totals.units++;
@@ -85,12 +86,13 @@ final class UnitPlayer {
         return new HandStepper(unit, 0, h, state, players, seeds.streams());
     }
 
-    MatchState match(long unit, Summary totals, Output output) throws IOException {
+    MatchState match(long unit, Summary totals, Output output) {
         var match = start(unit);
         var players = HandPlayers.create(agentA, agentB, unit, 0);
         while (!match.isOver() && match.completedHands() < config.maxHandsPerMatch()) {
             SimulationException.checkInterrupted();
-            match = match.afterHand(settle(unit, 0, next(unit, match, players), totals, output));
+            var table = next(unit, match, players);
+            match = match.afterHand(settle(unit, 0, match.completedHands(), table, totals, output));
         }
         return match;
     }
@@ -99,8 +101,7 @@ final class UnitPlayer {
         return config.buttonSeat() ^ (int) (unit & 1);
     }
 
-    private HandResult settle(long unit, int leg, HandStepper table, Summary totals, Output output)
-            throws IOException {
+    private HandResult settle(long unit, int leg, long hand, HandStepper table, Summary totals, Output output) {
         try (table) {
             var step = table.current();
             while (step instanceof HandStepper.Request request) {
@@ -110,6 +111,10 @@ final class UnitPlayer {
             totals.settled(finished.result(), leg, finished.decisions());
             output.hand(unit, finished.history());
             return finished.result();
+        } catch (HistoryFormatException error) {
+            throw new SimulationException(4, error.getMessage(), error, unit, leg, hand, null, null, null);
+        } catch (IOException error) {
+            throw SimulationException.io(error, unit, leg, hand);
         }
     }
 }

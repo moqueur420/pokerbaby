@@ -18,6 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class RunManifest {
     private final Path directory;
     private final String revision;
+    private final String configSha256;
     private final long startNanos = System.nanoTime();
     private final Map<String, Object> fields = new LinkedHashMap<>();
 
@@ -26,6 +27,9 @@ final class RunManifest {
         try (var input = RunManifest.class.getResourceAsStream("/pokerbaby-revision.txt")) {
             revision = input == null ? "unknown" : new String(input.readAllBytes(), UTF_8).strip();
         }
+        var identity = config.fields();
+        identity.remove("threads");
+        configSha256 = Block.hex(Pb1.sha256().digest(Json.encode(identity).getBytes(UTF_8)));
         fields.put("config", config.fields());
         fields.put("protocol", "PB1");
         fields.put("agentA", describe(registry.require(config.agentA()).descriptor()));
@@ -60,18 +64,33 @@ final class RunManifest {
         RunFiles.write(directory.resolve("manifest.json"), RunFiles.json(fields));
     }
 
+    void checkpoint(long nextBlock, Summary totals, Map<String, Object> lastBlock) throws IOException {
+        var checkpoint = new LinkedHashMap<String, Object>();
+        checkpoint.put("checkpointVersion", 1);
+        checkpoint.put("revision", revision);
+        checkpoint.put("protocol", fields.get("protocol"));
+        checkpoint.put("configSha256", configSha256);
+        checkpoint.put("agentA", fields.get("agentA"));
+        checkpoint.put("agentB", fields.get("agentB"));
+        checkpoint.put("experience", fields.get("experience"));
+        checkpoint.put("nextBlock", nextBlock);
+        checkpoint.put("summary", totals.fields());
+        checkpoint.put("lastBlock", lastBlock);
+        RunFiles.write(directory.resolve("checkpoint.json"), RunFiles.json(checkpoint));
+    }
+
     void failed(SimulationException error) {
         // Interrupted file channels would prevent writing the failure record.
         boolean interrupted = Thread.interrupted();
         try {
             try {
                 RunFiles.write(directory.resolve("failure.json"), RunFiles.json(error.diagnostic(revision)));
-            } catch (IOException secondary) {
+            } catch (IOException | SimulationException secondary) {
                 error.addSuppressed(secondary);
             }
             try {
                 publish("FAILED");
-            } catch (IOException secondary) {
+            } catch (IOException | SimulationException secondary) {
                 error.addSuppressed(secondary);
             }
         } finally {
