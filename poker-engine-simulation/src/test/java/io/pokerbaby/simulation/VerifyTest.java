@@ -3,10 +3,7 @@ package io.pokerbaby.simulation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -28,12 +25,6 @@ class VerifyTest {
 
     private String verify(String resource, int expectedCode) throws IOException {
         var file = Files.write(temp.resolve("hand.json"), resource(resource));
-        var out = new ByteArrayOutputStream();
-        var err = new ByteArrayOutputStream();
-        int code = SimulationCli.execute(new String[]{"verify", "--input", file.toString()},
-                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
-        assertEquals(expectedCode, code, err::toString);
-        assertEquals(0, (code == 0 ? err : out).size());
-        return (code == 0 ? out : err).toString(StandardCharsets.UTF_8);
+        return CliTest.cli(expectedCode, "verify", "--input", file.toString());
     }
 }

@@ -63,6 +63,17 @@ public final class SimulationException extends RuntimeException {
         return code;
     }
 
+    String description() {
+        var text = new StringBuilder(getMessage());
+        if (unit != null) text.append(" unit=").append(unit);
+        if (leg != null) text.append(" leg=").append(leg);
+        if (hand != null) text.append(" handIndex=").append(hand);
+        if (decision != null) text.append(" decisionIndex=").append(decision);
+        if (actor != null) text.append(" actor=").append(actor);
+        if (agentId != null) text.append(" agentId=").append(agentId);
+        return text.toString();
+    }
+
     Map<String, Object> diagnostic(String revision) {
         var fields = new LinkedHashMap<String, Object>();
         fields.put("code", code);
@@ -84,6 +95,12 @@ public final class SimulationException extends RuntimeException {
         }
         if (getCause() instanceof ReplayException e) return e.eventNumber();
         return null;
+    }
+
+    static SimulationException failure(Exception error) {
+        if (error instanceof SimulationException failure) return failure;
+        if (error instanceof IOException io) return io(io);
+        return new SimulationException(4, "Simulation failed: " + error.getClass().getSimpleName(), error);
     }
 
     static SimulationException io(IOException cause) {

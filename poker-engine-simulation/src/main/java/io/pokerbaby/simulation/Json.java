@@ -50,6 +50,7 @@ final class Json {
         if (depth > 12) throw new IllegalArgumentException(key + ": too deeply nested");
         return switch (parser.currentToken()) {
             case VALUE_STRING -> parser.getText();
+            case VALUE_NULL -> null;
             case VALUE_NUMBER_INT -> parser.getBigIntegerValue();
             case START_OBJECT -> object(parser, depth);
             case START_ARRAY -> {

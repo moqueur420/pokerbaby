@@ -8,6 +8,9 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 /** Command-line entry point for the simulation distribution. */
 public final class SimulationCli {
@@ -24,14 +27,26 @@ public final class SimulationCli {
 
     static int execute(String[] args, PrintStream out, PrintStream err) {
         try {
-            if (args.length != 3 || !args[0].equals("verify") || !args[1].equals("--input") || args[2].isBlank()) {
-                throw new IllegalArgumentException("Usage: verify --input FILE");
+            if (args.length == 0) throw usage();
+            switch (args[0]) {
+                case "run" -> {
+                    var opts = options(args, Set.of("--config", "--out"));
+                    var result = SimulationRunner.run(Path.of(opts.get("--config")), Path.of(opts.get("--out")));
+                    out.println("units=" + result.units() + " hands=" + result.hands() + " decisions="
+                            + result.decisions() + " results.sha256=" + result.resultsSha256());
+                }
+                case "reproduce" -> {
+                    var opts = options(args, Set.of("--out", "--unit"));
+                    long unit = RunConfig.decimal(opts.get("--unit"), "unit");
+                    SimulationRunner.reproduce(Path.of(opts.get("--out")), unit, out);
+                }
+                case "verify" -> verify(Path.of(options(args, Set.of("--input")).get("--input")), out);
+                default -> throw usage();
             }
-            verify(Path.of(args[2]), out);
             if (out.checkError()) throw new IOException("Cannot write to stdout");
             return 0;
         } catch (SimulationException error) {
-            err.println(error.getMessage());
+            err.println(error.description());
             return error.code();
         } catch (HistoryFormatException error) {
             err.println(error.getMessage());
@@ -44,6 +59,25 @@ public final class SimulationCli {
             err.println(failure.getMessage());
             return failure.code();
         }
+    }
+
+    private static Map<String, String> options(String[] args, Set<String> names) {
+        if (args.length != 1 + names.size() * 2) throw usage();
+        var values = new HashMap<String, String>();
+        for (int i = 1; i < args.length; i += 2) {
+            String name = args[i];
+            String value = args[i + 1];
+            if (!names.contains(name) || value.isBlank() || value.startsWith("--")
+                    || values.putIfAbsent(name, value) != null) {
+                throw usage();
+            }
+        }
+        return values;
+    }
+
+    private static IllegalArgumentException usage() {
+        return new IllegalArgumentException("Usage: run --config FILE --out DIR | reproduce --out DIR --unit K"
+                + " | verify --input FILE");
     }
 
     private static void verify(Path file, PrintStream out) throws IOException {

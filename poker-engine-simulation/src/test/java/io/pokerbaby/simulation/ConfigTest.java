@@ -66,7 +66,7 @@ class ConfigTest {
         invalid(pairs.replace("\"units\":", "\"units\":1,\"units\":"), "units");
         invalid(pairs.replace("\"units\": 8", "\"units\": 8.0"), "units");
         invalid(pairs.replace("\"units\": 8", "\"units\": 8e0"), "units");
-        invalid(pairs.replace("\"seed\":", "\"seed\": null,\"x\":"), "seed");
+        invalid(pairs.replace("\"seed\": \"42\"", "\"seed\": null"), "seed");
         invalid(pairs.replace("\"units\": 8", "\"units\": true"), "units");
         for (String broken : List.of("", "[]", "false", "{", pairs + "{}", "{/*bad*/}")) {
             assertThrows(IllegalArgumentException.class, () -> config(broken));
