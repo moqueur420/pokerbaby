@@ -16,9 +16,29 @@ record HandPlayers(Player a, Player b) {
 
     record Direct(AgentDescriptor descriptor, PokerAgent agent) implements Player {}
 
-    record Model(ModelAdapter adapter, SinglePositionEvaluator evaluator) implements Player {
-        @Override public AgentDescriptor descriptor() {
+    /** The adapter belongs to this player. Only local turns need a local evaluator. */
+    static final class Model implements Player {
+        private final AgentFactory.Model factory;
+        private final ModelAdapter adapter;
+        private SinglePositionEvaluator evaluator;
+
+        Model(AgentFactory.Model factory) {
+            this.factory = factory;
+            this.adapter = factory.createAdapter();
+        }
+
+        @Override
+        public AgentDescriptor descriptor() {
             return adapter.descriptor();
+        }
+
+        ModelAdapter adapter() {
+            return adapter;
+        }
+
+        SinglePositionEvaluator evaluator() {
+            if (evaluator == null) evaluator = Objects.requireNonNull(factory.evaluators().get());
+            return evaluator;
         }
     }
 
@@ -35,7 +55,7 @@ record HandPlayers(Player a, Player b) {
     private static Player create(AgentFactory factory, long unit, int leg, String actor) {
         try {
             if (factory instanceof AgentFactory.Model model) {
-                return new Model(model.createAdapter(), Objects.requireNonNull(model.evaluators().get()));
+                return new Model(model);
             }
             return new Direct(factory.descriptor(), Objects.requireNonNull(factory.create()));
         } catch (RuntimeException error) {

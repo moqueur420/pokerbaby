@@ -186,11 +186,30 @@ class HandStepperTest {
     }
 
     @Test
+    void externalEvaluatorNeedsNoLocalServiceAndImmediateDecisionsReuseOnePerPlayer() throws IOException {
+        var config = Files.writeString(temp.resolve("model.json"),
+                settings("pairs", Map.of("agentA", "policy", "agentB", "policy")));
+        var local = new AtomicInteger();
+        var registry = new AgentRegistry();
+        registry.register(new AgentFactory.Model(MODEL, () -> {
+            local.incrementAndGet();
+            return EVALUATOR;
+        }));
+        try (var deferred = SimulationRunner.startHand(config, 0, registry);
+             var immediate = SimulationRunner.startHand(config, 0, registry)) {
+            var reference = finish(deferred, new HashSet<>(), true);
+            assertEquals(0, local.get());
+            assertEquals(reference, finish(immediate, new HashSet<>(), false));
+            assertEquals(2, local.get());
+        }
+    }
+
+    @Test
     void automaticHandOpensNoTurnEvenWithModels() throws IOException {
         var config = Files.writeString(temp.resolve("auto.json"), settings("match",
                 Map.of("agentA", "policy", "agentB", "policy", "stacks", List.of(50, 100))));
         var registry = new AgentRegistry();
-        registry.register(new AgentFactory.Model(MODEL, () -> input -> fail("No decision")));
+        registry.register(new AgentFactory.Model(MODEL, () -> fail("No local evaluator for an automatic hand")));
         try (var hand = SimulationRunner.startHand(config, 0, registry)) {
             var result = assertInstanceOf(HandStepper.Finished.class, hand.current());
             assertEquals(0, result.decisions());
