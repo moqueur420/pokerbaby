@@ -1,13 +1,12 @@
 package io.pokerbaby.simulation;
 
+import io.pokerbaby.agents.AgentFactory;
 import io.pokerbaby.agents.AgentRegistry;
-import io.pokerbaby.agents.AgentTurn;
 import io.pokerbaby.engine.Deck;
 import io.pokerbaby.engine.HandEngine;
 import io.pokerbaby.engine.HandHistory;
 import io.pokerbaby.engine.HandMeta;
 import io.pokerbaby.engine.HandResult;
-import io.pokerbaby.engine.HandState;
 import io.pokerbaby.engine.MatchState;
 
 import java.io.IOException;
@@ -24,7 +23,8 @@ final class UnitPlayer {
     private static final List<String> FORWARD = List.of("A", "B");
     private static final List<String> REVERSE = List.of("B", "A");
     private final RunConfig config;
-    private final AgentRegistry registry;
+    private final AgentFactory agentA;
+    private final AgentFactory agentB;
     private final LongFunction<Deck> decks;
 
     UnitPlayer(RunConfig config, AgentRegistry registry) {
@@ -34,38 +34,63 @@ final class UnitPlayer {
     UnitPlayer(RunConfig config, AgentRegistry registry, LongFunction<Deck> decks) {
         this.config = config;
         config.validateAgents(registry);
-        this.registry = registry;
+        this.agentA = registry.require(config.agentA());
+        this.agentB = registry.require(config.agentB());
         this.decks = decks;
     }
 
     void play(long unit, Summary totals, Output output) throws IOException {
-        SimulationException.checkInterrupted();
-        if (unit < 0 || unit >= config.units()) throw new IllegalArgumentException("Invalid unit: " + unit);
+        validate(unit);
         if (config.mode().equals("match")) {
-            MatchState result = match(unit, totals, output);
-            totals.match(result);
+            totals.match(match(unit, totals, output));
         } else {
             var seeds = Pb1.seeds(config, unit, 0);
-            boolean paired = config.mode().equals("paired");
-            int button = paired ? config.buttonSeat() : button(unit);
-            for (int leg = 0; leg < (paired ? 2 : 1); leg++) {
-                var meta = new HandMeta(config.mode() + "-" + unit + "-" + leg + "-0", leg == 0 ? FORWARD : REVERSE);
-                var state = HandEngine.start(config.blinds(), meta, config.stacks(), button, decks.apply(seeds.deck()));
-                settle(unit, leg, 0, state, seeds, players(unit, leg), totals, output);
+            settle(unit, 0, single(unit, 0, seeds), totals, output);
+            if (config.mode().equals("paired")) {
+                SimulationException.checkInterrupted();
+                settle(unit, 1, single(unit, 1, seeds), totals, output);
             }
         }
         totals.units++;
     }
 
+    private void validate(long unit) {
+        SimulationException.checkInterrupted();
+        if (unit < 0 || unit >= config.units()) throw new SimulationException(2, "Invalid unit: " + unit, null);
+    }
+
+    HandStepper firstHand(long unit) {
+        validate(unit);
+        if (config.mode().equals("match")) {
+            return next(unit, start(unit), HandPlayers.create(agentA, agentB, unit, 0));
+        }
+        return single(unit, 0, Pb1.seeds(config, unit, 0));
+    }
+
+    private HandStepper single(long unit, int leg, Pb1 seeds) {
+        int button = config.mode().equals("paired") ? config.buttonSeat() : button(unit);
+        var meta = new HandMeta(config.mode() + "-" + unit + "-" + leg + "-0", leg == 0 ? FORWARD : REVERSE);
+        var state = HandEngine.start(config.blinds(), meta, config.stacks(), button, decks.apply(seeds.deck()));
+        return new HandStepper(unit, leg, 0, state, HandPlayers.create(agentA, agentB, unit, leg), seeds.streams());
+    }
+
+    private MatchState start(long unit) {
+        return MatchState.start("match-" + unit, FORWARD, config.blinds(), config.stacks(), button(unit));
+    }
+
+    private HandStepper next(long unit, MatchState match, HandPlayers players) {
+        long h = match.completedHands();
+        var seeds = Pb1.seeds(config, unit, h);
+        var state = match.nextHand(decks.apply(seeds.deck()));
+        return new HandStepper(unit, 0, h, state, players, seeds.streams());
+    }
+
     MatchState match(long unit, Summary totals, Output output) throws IOException {
-        var match = MatchState.start("match-" + unit, FORWARD, config.blinds(), config.stacks(), button(unit));
-        var players = players(unit, 0);
+        var match = start(unit);
+        var players = HandPlayers.create(agentA, agentB, unit, 0);
         while (!match.isOver() && match.completedHands() < config.maxHandsPerMatch()) {
             SimulationException.checkInterrupted();
-            long h = match.completedHands();
-            var seeds = Pb1.seeds(config, unit, h);
-            var state = match.nextHand(decks.apply(seeds.deck()));
-            match = match.afterHand(settle(unit, 0, h, state, seeds, players, totals, output));
+            match = match.afterHand(settle(unit, 0, next(unit, match, players), totals, output));
         }
         return match;
     }
@@ -74,38 +99,17 @@ final class UnitPlayer {
         return config.buttonSeat() ^ (int) (unit & 1);
     }
 
-    private AgentRegistry.Players players(long unit, int leg) {
-        try {
-            return registry.createPlayers(config.agentA(), config.agentB());
-        } catch (RuntimeException e) {
-            throw new SimulationException(3, "Agent factory failed", e, unit, leg, 0L, null, null, null);
-        }
-    }
-
-    private HandResult settle(long unit, int leg, long index, HandState state, Pb1 seeds,
-                              AgentRegistry.Players players, Summary totals, Output output) throws IOException {
-        var streams = seeds.streams();
-        int decisions = 0;
-        while (!state.isComplete()) {
-            SimulationException.checkInterrupted();
-            int seat = state.actingSeat().orElseThrow();
-            // The leg is also the seat of logical player A in every mode.
-            boolean isA = seat == leg;
-            if (decisions == RunConfig.ACTION_LIMIT) {
-                throw new SimulationException(4, "ACTION_LIMIT", null, unit, leg, index, decisions,
-                        isA ? "A" : "B", isA ? config.agentA() : config.agentB());
+    private HandResult settle(long unit, int leg, HandStepper table, Summary totals, Output output)
+            throws IOException {
+        try (table) {
+            var step = table.current();
+            while (step instanceof HandStepper.Request request) {
+                step = table.decide(request.requestId());
             }
-            try {
-                state = AgentTurn.play(state, seat, isA ? players.a() : players.b(), isA ? streams.a() : streams.b());
-            } catch (RuntimeException e) {
-                throw new SimulationException(3, "Agent decision failed: " + e.getClass().getSimpleName(), e,
-                        unit, leg, index, decisions, isA ? "A" : "B", isA ? config.agentA() : config.agentB());
-            }
-            decisions++;
+            var finished = (HandStepper.Finished) step;
+            totals.settled(finished.result(), leg, finished.decisions());
+            output.hand(unit, finished.history());
+            return finished.result();
         }
-        var result = state.result().orElseThrow();
-        totals.settled(result, leg, decisions);
-        output.hand(unit, state.history());
-        return result;
     }
 }

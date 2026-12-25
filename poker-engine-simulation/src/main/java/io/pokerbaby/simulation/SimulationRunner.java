@@ -19,6 +19,18 @@ public final class SimulationRunner {
     private SimulationRunner() {}
 
     /**
+     * Opens the first hand of a unit for manual stepping. No run files are written.
+     * @param configFile version 1 JSON configuration
+     * @param unit zero-based unit
+     * @param registry available player factories
+     * @return the controller of the first hand, already at its first request or settlement
+     * @throws SimulationException if the configuration, unit or player is invalid
+     */
+    public static HandStepper startHand(Path configFile, long unit, AgentRegistry registry) {
+        return new UnitPlayer(RunConfig.load(configFile, registry), registry).firstHand(unit);
+    }
+
+    /**
      * Completed run. The detailed chip and match statistics are stored in summary.json.
      * @param units whole units played
      * @param hands settled hands, including hands omitted from the export
@@ -100,7 +112,6 @@ public final class SimulationRunner {
         Objects.requireNonNull(output, "output");
         try {
             RunConfig config = RunManifest.read(directory, registry);
-            if (unit < 0 || unit >= config.units()) throw new SimulationException(2, "Invalid unit: " + unit, null);
             var player = new UnitPlayer(config, registry);
             // Buffer at most one pair. A match can be long, so it always streams hand by hand.
             var pair = config.mode().equals("paired") ? new ByteArrayOutputStream() : null;

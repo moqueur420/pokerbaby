@@ -63,8 +63,8 @@ class UnitPlayerTest {
         }
         totals.validate(config, 5);
         assertEquals(actions, totals.decisions);
-        assertThrows(IllegalArgumentException.class, () -> player.play(5, totals, (k, h) -> fail()));
-        assertThrows(IllegalArgumentException.class, () -> player.play(-1, totals, (k, h) -> fail()));
+        assertThrows(SimulationException.class, () -> player.play(5, totals, (k, h) -> fail()));
+        assertThrows(SimulationException.class, () -> player.play(-1, totals, (k, h) -> fail()));
     }
 
     @Test
