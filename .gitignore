@@ -8,7 +8,8 @@
 # IDE and operating system files
 .idea/
 *.iml
-.vscode/
+**/.vscode/*
+!/.vscode/launch.json
 .DS_Store
 Thumbs.db
 

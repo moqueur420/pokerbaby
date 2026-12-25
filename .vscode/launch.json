@@ -1,0 +1,19 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "PokerBaby — веб-стол",
+            "type": "java",
+            "request": "launch",
+            "mainClass": "io.pokerbaby.web.PokerBabyWeb",
+            "cwd": "${workspaceFolder}",
+            "vmArgs": "-Dfile.encoding=UTF-8 -Dsun.net.httpserver.disableHostValidation=true",
+            "console": "internalConsole",
+            "serverReadyAction": {
+                "pattern": "PokerBaby: http://localhost:([0-9]+)",
+                "uriFormat": "http://127.0.0.1:%s",
+                "action": "openExternally"
+            }
+        }
+    ]
+}

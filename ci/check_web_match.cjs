@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
 async function checkMatch() {
-    const port = Number(process.argv[2] ?? 8080);
+    const port = Number(process.argv[2] ?? 8091);
     assert(Number.isInteger(port) && port > 0 && port <= 65535, "Expected a local port");
     const url = "http://127.0.0.1:" + port;
     const browser = await chromium.launch({ channel: "chrome", headless: true });
