@@ -1,0 +1,94 @@
+package io.pokerbaby.simulation;
+
+import io.pokerbaby.engine.HandResult;
+import io.pokerbaby.engine.MatchState;
+
+import java.math.BigInteger;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Block-local accumulator. RunConfig bounds the number of hands and actions. */
+final class Summary {
+    long units;
+    long hands;
+    long decisions;
+    long zeroDecisionHands;
+    long showdowns;
+    long winsA;
+    long winsB;
+    long ties;
+    BigInteger netA = BigInteger.ZERO;
+    BigInteger netB = BigInteger.ZERO;
+    long matchesWonA;
+    long matchesWonB;
+    long matchesLimited;
+
+    void settled(HandResult result, int seatA, int actions) {
+        hands++;
+        decisions += actions;
+        if (actions == 0) zeroDecisionHands++;
+        if (result.wasShowdown()) showdowns++;
+        if (result.isTie()) ties++;
+        else if (result.winnerSeat().orElseThrow() == seatA) winsA++;
+        else winsB++;
+        netA = netA.add(delta(result, seatA));
+        netB = netB.add(delta(result, 1 - seatA));
+    }
+
+    private static BigInteger delta(HandResult result, int seat) {
+        return BigInteger.valueOf(result.finalStacks().get(seat) - result.header().startingStacks().get(seat));
+    }
+
+    void match(MatchState match) {
+        if (!match.isOver()) matchesLimited++;
+        else if (match.winnerSeat().orElseThrow() == 0) matchesWonA++;
+        else matchesWonB++;
+    }
+
+    void validate(RunConfig config, long expectedUnits) {
+        boolean validHands = switch (config.mode()) {
+            case "match" -> hands >= units && hands <= units * config.maxHandsPerMatch();
+            case "paired" -> hands == 2 * units;
+            default -> hands == units;
+        };
+        if (units != expectedUnits || !validHands || winsA + winsB + ties != hands
+                || netA.add(netB).signum() != 0 || showdowns > hands || zeroDecisionHands > hands
+                || matchesWonA + matchesWonB + matchesLimited != (config.mode().equals("match") ? units : 0)) {
+            throw new SimulationException(4, "Inconsistent summary", null);
+        }
+    }
+
+    Map<String, Object> fields() {
+        var values = new LinkedHashMap<String, Object>();
+        values.put("units", units);
+        values.put("hands", hands);
+        values.put("decisions", decisions);
+        values.put("zeroDecisionHands", zeroDecisionHands);
+        values.put("showdowns", showdowns);
+        values.put("winsA", winsA);
+        values.put("winsB", winsB);
+        values.put("ties", ties);
+        values.put("netA", netA);
+        values.put("netB", netB);
+        values.put("matchesWonA", matchesWonA);
+        values.put("matchesWonB", matchesWonB);
+        values.put("matchesLimited", matchesLimited);
+        return values;
+    }
+
+    void merge(Summary block) {
+        units += block.units;
+        hands += block.hands;
+        decisions += block.decisions;
+        zeroDecisionHands += block.zeroDecisionHands;
+        showdowns += block.showdowns;
+        winsA += block.winsA;
+        winsB += block.winsB;
+        ties += block.ties;
+        netA = netA.add(block.netA);
+        netB = netB.add(block.netB);
+        matchesWonA += block.matchesWonA;
+        matchesWonB += block.matchesWonB;
+        matchesLimited += block.matchesLimited;
+    }
+}
