@@ -44,7 +44,22 @@ jobs:
 
       - name: Build, run fast tests, and verify coverage
         shell: bash
-        run: ./gradlew build --no-daemon --stacktrace
+        run: |
+          ./gradlew build :poker-engine-core:optimizationCoverage :poker-engine-simulation:installDist :poker-engine-simulation:benchmarkClasses :poker-engine-web:installDist --no-daemon --stacktrace
+
+      - name: Verify the installed simulator across a forced process stop
+        shell: bash
+        run: |
+          python ci/check_simulation.py
+          python ci/check_resume.py
+
+      - name: Check two browser tabs and match settings in a private headless session
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/p0-web" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/p0-web/node_modules"
+          python3 ci/check_web.py
 
       - name: Upload test and coverage reports
         if: always()
@@ -54,6 +69,8 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/reports/jacoco/
+            **/build/test-results/test/TEST-*.xml
+            poker-engine-simulation/build/distributions/*.zip
           if-no-files-found: ignore
 
   slow:
@@ -84,15 +101,19 @@ jobs:
         run: |
           set -o pipefail
           rm -f poker-engine-core/build/test-results/slowTest/TEST-*.xml poker-engine-core/build/slow-discovered.tsv
+          rm -f poker-engine-simulation/build/test-results/slowTest/TEST-*.xml
           if [[ "$FORCE_SLOW" == true ]]; then
-            ./gradlew slowTest --no-build-cache --rerun-tasks --no-daemon --stacktrace 2>&1 | tee slow.log
+            ./gradlew slowTest --console=plain --no-build-cache --rerun-tasks --no-daemon --stacktrace 2>&1 | tee slow.log
           else
-            ./gradlew slowTest --no-daemon --stacktrace 2>&1 | tee slow.log
+            ./gradlew slowTest --console=plain --no-daemon --stacktrace 2>&1 | tee slow.log
           fi
 
       - name: Verify slow tests against JUnit discovery and XML
         if: always()
         run: python3 ci/verify_slow.py ${{ (github.event_name == 'schedule' || inputs.force_slow) && '--forced' || '' }}
+
+      - name: Test inventory validation against missing, reused and corrupt data
+        run: python3 -B ci/test_verify_slow.py
 
       - name: Upload slow test reports
         if: always()

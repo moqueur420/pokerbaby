@@ -87,6 +87,17 @@ public final class SimulationRunner {
      */
     public static Result run(Path configFile, Path directory, AgentRegistry registry, BatchOptions batch,
                              ExperienceSink.Factory experience) {
+        return runObserved(configFile, directory, registry, batch, experience, null);
+    }
+
+    @FunctionalInterface
+    interface Progress {
+        void confirmed(long units) throws IOException;
+    }
+
+    // Package-private instrumentation for the load profiles, after atomic publication only.
+    static Result runObserved(Path configFile, Path directory, AgentRegistry registry, BatchOptions batch,
+                              ExperienceSink.Factory experience, Progress progress) {
         SimulationException.checkInterrupted();
         RunConfig config = RunConfig.load(configFile, registry);
         if (batch != null) batch.validate(config, registry);
@@ -94,7 +105,7 @@ public final class SimulationRunner {
             var manifest = new RunManifest(directory, config, registry, batch, experience);
             var lock = RunLock.acquire(directory, true);
             try (lock) {
-                return execute(directory, manifest, registry, batch, experience, null);
+                return execute(directory, manifest, registry, batch, experience, null, progress);
             }
         } catch (IOException ex) {
             throw SimulationException.io(ex);
@@ -146,7 +157,7 @@ public final class SimulationRunner {
                 if (batch != null) batch.validate(manifest.config(), registry);
                 var prefix = manifest.loadCheckpoint();
                 prefix.verify(directory, manifest);
-                return execute(directory, manifest, registry, batch, experience, prefix);
+                return execute(directory, manifest, registry, batch, experience, prefix, null);
             }
         } catch (IOException ex) {
             throw SimulationException.io(ex);
@@ -154,7 +165,7 @@ public final class SimulationRunner {
     }
 
     private static Result execute(Path directory, RunManifest manifest, AgentRegistry registry, BatchOptions batch,
-                                  ExperienceSink.Factory experience, Checkpoint prefix) {
+                                  ExperienceSink.Factory experience, Checkpoint prefix, Progress progress) {
         RunConfig config = manifest.config();
         try {
             manifest.publish("RUNNING");
@@ -163,7 +174,10 @@ public final class SimulationRunner {
                  var service = batch == null ? null : new BatchService(batch, config)) {
                 var player = new UnitPlayer(config, registry);
                 new BlockScheduler().run(config, output.nextBlock(),
-                        block -> block.play(config, player, directory, service, experience), output::accept);
+                        block -> block.play(config, player, directory, service, experience), prepared -> {
+                            output.accept(prepared);
+                            if (progress != null) progress.confirmed(prepared.block().to());
+                        });
                 result = output.finish();
             }
             SimulationException.checkInterrupted();

@@ -40,9 +40,38 @@ def verify(build, log, forced):
             raise SystemExit(f"Expected a fresh core slowTest, got {tasks}")
 
 
+def verify_simulation(build, log, forced):
+    reports = list((build / "test-results/slowTest").glob("TEST-*.xml"))
+    if len(reports) != 1:
+        raise SystemExit(f"Expected one simulation XML report, got {reports}")
+    suite = ET.parse(reports[0]).getroot()
+    cases = suite.findall("testcase")
+    if len(cases) != 1 or cases[0].get("classname") != "io.pokerbaby.engine.MillionHandsTest" or (
+            cases[0].get("name") != "millionHands()" or
+            any(cases[0].find(tag) is not None for tag in ("error", "failure", "skipped"))):
+        raise SystemExit("Missing, duplicate, skipped or failed MillionHandsTest")
+    output = suite.findtext("system-out", "")
+    expected = ("MillionHandsTest: hands=1000000, seed=20261114, decisions=1807770, "
+                "zeroDecisionHands=512701, snapshots=12416291, "
+                "ndjsonSha256=05ec20632b703eaadb58bf013724a9d44bbdeb05eea0419524f7288b371b7636")
+    if output.splitlines().count(expected) != 1:
+        raise SystemExit("Missing or changed million-hand result")
+    if forced:
+        name = "> Task :poker-engine-simulation:slowTest"
+        tasks = [s.rstrip() for s in log.read_text(encoding="utf-8").splitlines()
+                 if s == name or s.startswith(name + " ")]
+        if tasks != [name]:
+            raise SystemExit(f"Expected a fresh simulation slowTest, got {tasks}")
+    print(expected)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output_file:
+            output_file.write("\n" + expected + "\n")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--forced", action="store_true")
     parser.add_argument("--log", type=Path, default=Path("slow.log"))
     args = parser.parse_args()
     verify(Path("poker-engine-core/build"), args.log, args.forced)
+    verify_simulation(Path("poker-engine-simulation/build"), args.log, args.forced)
