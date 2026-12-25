@@ -23,6 +23,10 @@ final class RunManifest {
     private final Map<String, Object> fields = new LinkedHashMap<>();
 
     RunManifest(Path directory, RunConfig config, AgentRegistry registry) throws IOException {
+        this(directory, config, registry, null);
+    }
+
+    RunManifest(Path directory, RunConfig config, AgentRegistry registry, BatchOptions batch) throws IOException {
         this.directory = directory;
         try (var input = RunManifest.class.getResourceAsStream("/pokerbaby-revision.txt")) {
             revision = input == null ? "unknown" : new String(input.readAllBytes(), UTF_8).strip();
@@ -35,7 +39,7 @@ final class RunManifest {
         fields.put("agentA", describe(registry.require(config.agentA()).descriptor()));
         fields.put("agentB", describe(registry.require(config.agentB()).descriptor()));
         fields.put("experience", Map.of("mode", "none"));
-        fields.put("batch", Map.of("mode", "none"));
+        fields.put("batch", batch == null ? Map.of("mode", "none") : batch.fields());
         fields.put("revision", revision);
         fields.put("jdk", System.getProperty("java.runtime.version"));
         fields.put("os", System.getProperty("os.name") + " " + System.getProperty("os.version")

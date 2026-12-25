@@ -29,6 +29,10 @@ record Block(long number, long from, long to) {
     }
 
     Prepared play(RunConfig config, UnitPlayer player, Path directory) throws IOException {
+        return play(config, player, directory, null);
+    }
+
+    Prepared play(RunConfig config, UnitPlayer player, Path directory, BatchService batches) throws IOException {
         SimulationException.checkInterrupted();
         Path temp = Files.createDirectory(staging(directory));
         var totals = new Summary();
@@ -47,7 +51,7 @@ record Block(long number, long from, long to) {
                     histories.write('\n');
                 }
             };
-            for (long k = from; k < to; k++) player.play(k, totals, output);
+            player.play(from, to, totals, output, batches);
         }
         totals.validate(config, to - from);
         byte[] summary = RunFiles.json(totals.fields());

@@ -180,6 +180,14 @@ public final class HandStepper implements AutoCloseable {
         return state.actingSeat().orElseThrow() == leg ? players.a() : players.b();
     }
 
+    long unit() {
+        return unit;
+    }
+
+    synchronized SimulationException evaluationFailure(String reason, Throwable cause) {
+        return failure(3, reason, cause);
+    }
+
     private SimulationException failure(int code, String message, Throwable cause) {
         if (state == null) return new SimulationException(130, "Hand cancelled", cause);
         String actor = state.actingSeat().orElseThrow() == leg ? "A" : "B";

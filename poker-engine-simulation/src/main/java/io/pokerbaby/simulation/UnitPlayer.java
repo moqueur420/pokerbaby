@@ -6,11 +6,11 @@ import io.pokerbaby.engine.Deck;
 import io.pokerbaby.engine.HandEngine;
 import io.pokerbaby.engine.HandHistory;
 import io.pokerbaby.engine.HandMeta;
-import io.pokerbaby.engine.HandResult;
 import io.pokerbaby.engine.MatchState;
 import io.pokerbaby.engine.json.HistoryFormatException;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.LongFunction;
 
@@ -40,81 +40,140 @@ final class UnitPlayer {
         this.decks = decks;
     }
 
+    HandStepper firstHand(long unit) {
+        return new Cursor(unit).table;
+    }
+
     void play(long unit, Summary totals, Output output) {
-        validate(unit);
-        if (config.mode().equals("match")) {
-            totals.match(match(unit, totals, output));
-        } else {
-            var seeds = Pb1.seeds(config, unit, 0);
-            settle(unit, 0, 0, single(unit, 0, seeds), totals, output);
-            if (config.mode().equals("paired")) {
-                SimulationException.checkInterrupted();
-                settle(unit, 1, 0, single(unit, 1, seeds), totals, output);
-            }
-        }
+        var match = playLocal(unit, totals, output);
+        if (match != null) totals.match(match);
         totals.units++;
     }
 
-    private void validate(long unit) {
-        SimulationException.checkInterrupted();
-        if (unit < 0 || unit >= config.units()) throw new SimulationException(2, "Invalid unit: " + unit, null);
-    }
-
-    HandStepper firstHand(long unit) {
-        validate(unit);
-        if (config.mode().equals("match")) {
-            return next(unit, start(unit), HandPlayers.create(agentA, agentB, unit, 0));
+    MatchState playLocal(long unit, Summary totals, Output output) {
+        try (var cursor = new Cursor(unit)) {
+            do {
+                cursor.advanceLocal(false);
+            } while (cursor.settle(totals, output));
+            return cursor.match;
         }
-        return single(unit, 0, Pb1.seeds(config, unit, 0));
     }
 
-    private HandStepper single(long unit, int leg, Pb1 seeds) {
-        int button = config.mode().equals("paired") ? config.buttonSeat() : button(unit);
-        var meta = new HandMeta(config.mode() + "-" + unit + "-" + leg + "-0", leg == 0 ? FORWARD : REVERSE);
-        var state = HandEngine.start(config.blinds(), meta, config.stacks(), button, decks.apply(seeds.deck()));
-        return new HandStepper(unit, leg, 0, state, HandPlayers.create(agentA, agentB, unit, leg), seeds.streams());
+    void play(long from, long to, Summary totals, Output output, BatchService batches) {
+        if (batches == null) {
+            for (long k = from; k < to; k++) play(k, totals, output);
+            return;
+        }
+        var active = new ArrayList<Cursor>();
+        var ready = new ArrayList<HandStepper>();
+        int width = batches.acquire(to - from);
+        try {
+            long next = from;
+            while (next < to || !active.isEmpty()) {
+                SimulationException.checkInterrupted();
+                long firstReady = 0;
+                ready.clear();
+                for (int i = 0; i < width && (i < active.size() || next < to); i++) {
+                    if (i == active.size()) active.add(new Cursor(next++));
+                    var cursor = active.get(i);
+                    if (cursor.advanceLocal(true) instanceof HandStepper.Evaluation) {
+                        if (ready.isEmpty()) firstReady = System.nanoTime();
+                        ready.add(cursor.table);
+                    }
+                    if (batches.full(ready.size(), firstReady)) break;
+                }
+                // Never wait for a full batch when there are no other ready tables.
+                if (!ready.isEmpty()) batches.advance(ready);
+
+                // Only the first unit may open another hand. Later units can wait with
+                // one current hand each, regardless of the possible length of a match.
+                int settled = 0;
+                while (settled < active.size()) {
+                    Cursor head = active.get(settled);
+                    if (!(head.table.current() instanceof HandStepper.Finished) || head.settle(totals, output)) break;
+                    if (head.match != null) totals.match(head.match);
+                    totals.units++;
+                    settled++;
+                }
+                if (settled > 0) active.subList(0, settled).clear();
+            }
+        } finally {
+            active.forEach(Cursor::close);
+            batches.release(width);
+        }
     }
 
-    private MatchState start(long unit) {
-        return MatchState.start("match-" + unit, FORWARD, config.blinds(), config.stacks(), button(unit));
-    }
+    private final class Cursor implements AutoCloseable {
+        private final long unit;
+        private final int button;
+        private final HandPlayers players;
+        private MatchState match;
+        private int leg;
+        private HandStepper table;
 
-    private HandStepper next(long unit, MatchState match, HandPlayers players) {
-        long h = match.completedHands();
-        var seeds = Pb1.seeds(config, unit, h);
-        var state = match.nextHand(decks.apply(seeds.deck()));
-        return new HandStepper(unit, 0, h, state, players, seeds.streams());
-    }
-
-    MatchState match(long unit, Summary totals, Output output) {
-        var match = start(unit);
-        var players = HandPlayers.create(agentA, agentB, unit, 0);
-        while (!match.isOver() && match.completedHands() < config.maxHandsPerMatch()) {
+        Cursor(long unit) {
             SimulationException.checkInterrupted();
-            var table = next(unit, match, players);
-            match = match.afterHand(settle(unit, 0, match.completedHands(), table, totals, output));
+            if (unit < 0 || unit >= config.units()) throw new SimulationException(2, "Invalid unit: " + unit, null);
+            this.unit = unit;
+            button = config.mode().equals("paired") ? config.buttonSeat() : config.buttonSeat() ^ (int) (unit & 1);
+            if (config.mode().equals("match")) {
+                match = MatchState.start("match-" + unit, FORWARD, config.blinds(), config.stacks(), button);
+                players = HandPlayers.create(agentA, agentB, unit, 0);
+            } else {
+                players = null;
+            }
+            table = open();
         }
-        return match;
-    }
 
-    private int button(long unit) {
-        return config.buttonSeat() ^ (int) (unit & 1);
-    }
+        private HandStepper open() {
+            long hand = match == null ? 0 : match.completedHands();
+            var seeds = Pb1.seeds(config, unit, hand);
+            var deck = decks.apply(seeds.deck());
+            if (match != null) {
+                return new HandStepper(unit, 0, hand, match.nextHand(deck), players, seeds.streams());
+            }
+            var meta = new HandMeta(config.mode() + "-" + unit + "-" + leg + "-0", leg == 0 ? FORWARD : REVERSE);
+            var state = HandEngine.start(config.blinds(), meta, config.stacks(), button, deck);
+            return new HandStepper(unit, leg, 0, state, HandPlayers.create(agentA, agentB, unit, leg), seeds.streams());
+        }
 
-    private HandResult settle(long unit, int leg, long hand, HandStepper table, Summary totals, Output output) {
-        try (table) {
+        HandStepper.Step advanceLocal(boolean deferModels) {
             var step = table.current();
             while (step instanceof HandStepper.Request request) {
+                if (deferModels && step instanceof HandStepper.Evaluation) break;
                 step = table.decide(request.requestId());
             }
-            var finished = (HandStepper.Finished) step;
-            totals.settled(finished.result(), leg, finished.decisions());
-            output.hand(unit, finished.history());
-            return finished.result();
-        } catch (HistoryFormatException error) {
-            throw new SimulationException(4, error.getMessage(), error, unit, leg, hand, null, null, null);
-        } catch (IOException error) {
-            throw SimulationException.io(error, unit, leg, hand);
+            return step;
+        }
+
+        boolean settle(Summary totals, Output output) {
+            var finished = (HandStepper.Finished) table.current();
+            long hand = match == null ? 0 : match.completedHands();
+            try {
+                totals.settled(finished.result(), leg, finished.decisions());
+                output.hand(unit, finished.history());
+            } catch (HistoryFormatException error) {
+                throw new SimulationException(4, error.getMessage(), error, unit, leg, hand, null, null, null);
+            } catch (IOException error) {
+                throw SimulationException.io(error, unit, leg, hand);
+            } finally {
+                table.close();
+            }
+            if (match != null) {
+                match = match.afterHand(finished.result());
+                if (match.isOver() || match.completedHands() >= config.maxHandsPerMatch()) return false;
+            } else if (leg == 0 && config.mode().equals("paired")) {
+                leg++;
+            } else {
+                return false;
+            }
+            SimulationException.checkInterrupted();
+            table = open();
+            return true;
+        }
+
+        @Override public void close() {
+            table.close();
         }
     }
 }

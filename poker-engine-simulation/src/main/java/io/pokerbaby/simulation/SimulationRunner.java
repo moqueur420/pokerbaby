@@ -59,11 +59,25 @@ public final class SimulationRunner {
      * @throws SimulationException on invalid input, execution or output failure
      */
     public static Result run(Path configFile, Path directory, AgentRegistry registry) {
+        return run(configFile, directory, registry, null);
+    }
+
+    /**
+     * Runs agent factories with optional batched model evaluation.
+     * @param configFile version 1 JSON configuration
+     * @param directory new or empty output directory
+     * @param registry available player factories
+     * @param batch service and limits, or null for local evaluation
+     * @return counts and digest of the completed run
+     * @throws SimulationException on invalid input, execution or output failure
+     */
+    public static Result run(Path configFile, Path directory, AgentRegistry registry, BatchOptions batch) {
         SimulationException.checkInterrupted();
         RunConfig config = RunConfig.load(configFile, registry);
+        if (batch != null) batch.validate(config, registry);
         RunManifest manifest;
         try {
-            manifest = new RunManifest(directory, config, registry);
+            manifest = new RunManifest(directory, config, registry, batch);
             RunFiles.reserve(directory);
         } catch (IOException ex) {
             throw SimulationException.io(ex);
@@ -71,9 +85,10 @@ public final class SimulationRunner {
         try {
             manifest.publish("RUNNING");
             Result result;
-            try (var output = new RunOutput(config, directory, manifest)) {
+            try (var output = new RunOutput(config, directory, manifest);
+                 var service = batch == null ? null : new BatchService(batch, config)) {
                 var player = new UnitPlayer(config, registry);
-                new BlockScheduler().run(config, block -> block.play(config, player, directory), output::accept);
+                new BlockScheduler().run(config, block -> block.play(config, player, directory, service), output::accept);
                 result = output.finish();
             }
             SimulationException.checkInterrupted();
@@ -106,17 +121,35 @@ public final class SimulationRunner {
      * @throws SimulationException on incompatible input, execution or output failure
      */
     public static void reproduce(Path directory, long unit, OutputStream output, AgentRegistry registry) {
+        reproduce(directory, unit, output, registry, null);
+    }
+
+    /**
+     * Replays one unit through the same model service, without publishing any files.
+     * @param directory directory containing manifest.json
+     * @param unit zero-based unit
+     * @param output caller-owned stream for canonical NDJSON
+     * @param registry registered versioned factories
+     * @param batch service and limits, or null for local evaluation
+     * @throws SimulationException on incompatible input, execution or output failure
+     */
+    public static void reproduce(Path directory, long unit, OutputStream output, AgentRegistry registry,
+                                 BatchOptions batch) {
         Objects.requireNonNull(output, "output");
         try {
             RunConfig config = RunManifest.read(directory, registry);
+            if (unit < 0 || unit >= config.units()) throw new SimulationException(2, "Invalid unit: " + unit, null);
+            if (batch != null) batch.validate(config, registry);
             var player = new UnitPlayer(config, registry);
             // Buffer at most one pair. A match can be long, so it always streams hand by hand.
             var pair = config.mode().equals("paired") ? new ByteArrayOutputStream() : null;
             OutputStream destination = pair == null ? output : pair;
-            player.play(unit, new Summary(), (k, history) -> {
-                destination.write(HandHistoryJson.write(history));
-                destination.write('\n');
-            });
+            try (var service = batch == null ? null : new BatchService(batch, config)) {
+                player.play(unit, unit + 1, new Summary(), (k, history) -> {
+                    destination.write(HandHistoryJson.write(history));
+                    destination.write('\n');
+                }, service);
+            }
             if (pair != null) pair.writeTo(output);
             output.flush();
         } catch (IOException | RuntimeException ex) {
@@ -136,6 +169,6 @@ public final class SimulationRunner {
         var config = new RunConfig("match", 1, seed, "random-v1", "random-v1",
                 SeatChips.of(10_000, 10_000), 0, GameConfig.DEFAULT, 1, 1, "all", 0, maxHands);
         var player = new UnitPlayer(config, AgentRegistry.standard());
-        return player.match(0, new Summary(), (unit, history) -> output.accept(history));
+        return player.playLocal(0, new Summary(), (unit, history) -> output.accept(history));
     }
 }

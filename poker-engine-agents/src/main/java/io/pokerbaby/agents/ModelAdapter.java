@@ -68,15 +68,8 @@ public record ModelAdapter(AgentDescriptor descriptor) {
      * @throws IllegalArgumentException if the request, versions or response are incompatible
      */
     public Decision resolve(ModelInput input, ModelOutput output, RandomGenerator random) {
-        Objects.requireNonNull(output, "Missing model output");
         Objects.requireNonNull(random, "random");
-        if (output.input() != input) {
-            throw new IllegalArgumentException("Response belongs to another request");
-        }
-        if (!descriptor.equals(input.descriptor()) || !descriptor.equals(output.descriptor())) {
-            throw new IllegalArgumentException("Incompatible model descriptor");
-        }
-        checkValue(output.value());
+        validate(input, output);
         return switch (output) {
             case ModelOutput.Selected selected ->
                     new Decision(input, selected.index(), selected.logProb(), selected.value());
@@ -84,26 +77,59 @@ public record ModelAdapter(AgentDescriptor descriptor) {
         };
     }
 
-    private static Decision sample(ModelOutput.Policy policy, RandomGenerator random) {
+    /**
+     * Checks every possible choice without advancing a generator. A batch caller can
+     * validate the entire response set before resolving the first position.
+     * @param input original input, compared by identity
+     * @param output proposed selection or masked distribution
+     * @throws IllegalArgumentException for incompatible versions, actions or estimates
+     */
+    public void validate(ModelInput input, ModelOutput output) {
+        Objects.requireNonNull(output, "Missing model output");
+        if (output.input() != input) {
+            throw new IllegalArgumentException("Response belongs to another request");
+        }
+        if (!descriptor.equals(input.descriptor()) || !descriptor.equals(output.descriptor())) {
+            throw new IllegalArgumentException("Incompatible model descriptor");
+        }
+        switch (output) {
+            case ModelOutput.Selected selected ->
+                    checkSelection(input, selected.index(), selected.logProb(), selected.value());
+            case ModelOutput.Policy policy -> {
+                checkValue(policy.value());
+                checkWeights(policy);
+            }
+        }
+    }
+
+    private static void checkWeights(ModelOutput.Policy policy) {
         var weights = policy.weights();
         var input = policy.input();
         if (weights.size() != input.mask().size()) {
             throw new IllegalArgumentException("Expected one weight per action index");
         }
         double total = 0;
-        int last = -1;
         for (int i = 0; i < weights.size(); i++) {
             double weight = weights.get(i);
             if (!Double.isFinite(weight) || weight < 0 || weight > 0 && !input.mask().get(i)) {
                 throw new IllegalArgumentException("Invalid action weight at index " + i);
             }
-            if (weight > 0) last = i;
             total += weight;
         }
         if (total == 0 || !Double.isFinite(total)) {
             throw new IllegalArgumentException("Expected a positive finite sum of weights");
         }
+    }
 
+    private static Decision sample(ModelOutput.Policy policy, RandomGenerator random) {
+        var weights = policy.weights();
+        var input = policy.input();
+        int last = -1;
+        double total = 0;
+        for (int i = 0; i < weights.size(); i++) {
+            if (weights.get(i) > 0) last = i;
+            total += weights.get(i);
+        }
         // One draw for a policy. The final positive interval includes any rounding remainder.
         double target = random.nextDouble();
         double cumulative = 0;
@@ -115,6 +141,14 @@ public record ModelAdapter(AgentDescriptor descriptor) {
         }
         double logProb = StrictMath.log(weights.get(index)) - StrictMath.log(total);
         return new Decision(input, index, OptionalDouble.of(logProb), policy.value());
+    }
+
+    private static void checkSelection(ModelInput input, int index, OptionalDouble logProb, OptionalDouble value) {
+        input.action(index);
+        if (logProb.isPresent() && (!Double.isFinite(logProb.getAsDouble()) || logProb.getAsDouble() > 0)) {
+            throw new IllegalArgumentException("Invalid logProb");
+        }
+        checkValue(value);
     }
 
     private static void checkValue(OptionalDouble value) {
@@ -133,11 +167,7 @@ public record ModelAdapter(AgentDescriptor descriptor) {
     public record Decision(ModelInput input, int index, OptionalDouble logProb, OptionalDouble value) {
         /** Checks the action and available estimates before returning them. */
         public Decision {
-            input.action(index);
-            if (logProb.isPresent() && (!Double.isFinite(logProb.getAsDouble()) || logProb.getAsDouble() > 0)) {
-                throw new IllegalArgumentException("Invalid logProb");
-            }
-            checkValue(value);
+            checkSelection(input, index, logProb, value);
         }
 
         /**
