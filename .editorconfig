@@ -17,5 +17,8 @@ trim_trailing_whitespace = false
 [*.bat]
 end_of_line = crlf
 
+[tools/table.ps1]
+charset = utf-8-bom
+
 [examples/p0/{valid,invalid}/*.json]
 insert_final_newline = false

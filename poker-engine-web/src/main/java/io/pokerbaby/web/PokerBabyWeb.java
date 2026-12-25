@@ -6,6 +6,7 @@ import io.pokerbaby.agents.AgentFactory;
 import io.pokerbaby.engine.IllegalActionException;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,7 @@ import java.util.function.Supplier;
 
 /** Local HTTP entry point for the playable browser demo. */
 public final class PokerBabyWeb implements AutoCloseable {
+    private static final int DEFAULT_PORT = 8091;
     private static final int MAX_BODY = 4096;
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -68,7 +70,7 @@ public final class PokerBabyWeb implements AutoCloseable {
 
     /**
      * Starts the local table and waits until the process is stopped.
-     * @param args optional port, default 8080
+     * @param args optional port. Without arguments, try 8091 and fall back to a free port.
      * @throws IOException if the port cannot be opened
      * @throws InterruptedException if the main thread is interrupted
      */
@@ -76,11 +78,19 @@ public final class PokerBabyWeb implements AutoCloseable {
         if (args.length > 1) {
             throw new IllegalArgumentException("Usage: PokerBabyWeb [port]");
         }
-        int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
-        PokerBabyWeb app = new PokerBabyWeb(port);
+        PokerBabyWeb app = args.length == 0 ? startDefault() : new PokerBabyWeb(Integer.parseInt(args[0]));
         Runtime.getRuntime().addShutdownHook(new Thread(app::close));
         System.out.println("PokerBaby: http://localhost:" + app.port());
         new java.util.concurrent.CountDownLatch(1).await();
+    }
+
+    private static PokerBabyWeb startDefault() throws IOException {
+        try {
+            return new PokerBabyWeb(DEFAULT_PORT);
+        } catch (BindException busy) {
+            System.err.println("Port " + DEFAULT_PORT + " unavailable, using a free port.");
+            return new PokerBabyWeb(0);
+        }
     }
 
     /**
