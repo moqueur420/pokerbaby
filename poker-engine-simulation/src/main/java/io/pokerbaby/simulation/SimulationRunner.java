@@ -72,12 +72,27 @@ public final class SimulationRunner {
      * @throws SimulationException on invalid input, execution or output failure
      */
     public static Result run(Path configFile, Path directory, AgentRegistry registry, BatchOptions batch) {
+        return run(configFile, directory, registry, batch, null);
+    }
+
+    /**
+     * Plays an entire series with independently optional model evaluation and experience collection.
+     * @param configFile version 1 JSON configuration
+     * @param directory new or empty output directory
+     * @param registry available player factories
+     * @param batch service and limits, or null for local evaluation
+     * @param experience per-block sink factory, or null to disable collection
+     * @return counts and digest of the completed run
+     * @throws SimulationException on invalid input, execution or output failure
+     */
+    public static Result run(Path configFile, Path directory, AgentRegistry registry, BatchOptions batch,
+                             ExperienceSink.Factory experience) {
         SimulationException.checkInterrupted();
         RunConfig config = RunConfig.load(configFile, registry);
         if (batch != null) batch.validate(config, registry);
         RunManifest manifest;
         try {
-            manifest = new RunManifest(directory, config, registry, batch);
+            manifest = new RunManifest(directory, config, registry, batch, experience);
             RunFiles.reserve(directory);
         } catch (IOException ex) {
             throw SimulationException.io(ex);
@@ -88,7 +103,8 @@ public final class SimulationRunner {
             try (var output = new RunOutput(config, directory, manifest);
                  var service = batch == null ? null : new BatchService(batch, config)) {
                 var player = new UnitPlayer(config, registry);
-                new BlockScheduler().run(config, block -> block.play(config, player, directory, service), output::accept);
+                new BlockScheduler().run(config,
+                        block -> block.play(config, player, directory, service, experience), output::accept);
                 result = output.finish();
             }
             SimulationException.checkInterrupted();

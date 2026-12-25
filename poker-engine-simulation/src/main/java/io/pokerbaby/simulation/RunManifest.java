@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -23,10 +24,11 @@ final class RunManifest {
     private final Map<String, Object> fields = new LinkedHashMap<>();
 
     RunManifest(Path directory, RunConfig config, AgentRegistry registry) throws IOException {
-        this(directory, config, registry, null);
+        this(directory, config, registry, null, null);
     }
 
-    RunManifest(Path directory, RunConfig config, AgentRegistry registry, BatchOptions batch) throws IOException {
+    RunManifest(Path directory, RunConfig config, AgentRegistry registry, BatchOptions batch,
+                ExperienceSink.Factory experience) throws IOException {
         this.directory = directory;
         try (var input = RunManifest.class.getResourceAsStream("/pokerbaby-revision.txt")) {
             revision = input == null ? "unknown" : new String(input.readAllBytes(), UTF_8).strip();
@@ -34,11 +36,12 @@ final class RunManifest {
         var identity = config.fields();
         identity.remove("threads");
         configSha256 = Block.hex(Pb1.sha256().digest(Json.encode(identity).getBytes(UTF_8)));
+        fields.put("runId", UUID.randomUUID().toString());
         fields.put("config", config.fields());
         fields.put("protocol", "PB1");
         fields.put("agentA", describe(registry.require(config.agentA()).descriptor()));
         fields.put("agentB", describe(registry.require(config.agentB()).descriptor()));
-        fields.put("experience", Map.of("mode", "none"));
+        fields.put("experience", experience == null ? Map.of("mode", "none") : experience.fields());
         fields.put("batch", batch == null ? Map.of("mode", "none") : batch.fields());
         fields.put("revision", revision);
         fields.put("jdk", System.getProperty("java.runtime.version"));
@@ -48,7 +51,11 @@ final class RunManifest {
         fields.put("threads", config.threads());
     }
 
-    private static Map<String, Object> describe(AgentDescriptor agent) {
+    boolean collectsExperience() {
+        return !"none".equals(Json.fields(fields.get("experience"), "experience").get("mode"));
+    }
+
+    static Map<String, Object> describe(AgentDescriptor agent) {
         var entry = new LinkedHashMap<String, Object>();
         entry.put("agentId", agent.agentId());
         entry.put("observationVersion", agent.observationVersion());
@@ -71,6 +78,7 @@ final class RunManifest {
     void checkpoint(long nextBlock, Summary totals, Map<String, Object> lastBlock) throws IOException {
         var checkpoint = new LinkedHashMap<String, Object>();
         checkpoint.put("checkpointVersion", 1);
+        checkpoint.put("runId", fields.get("runId"));
         checkpoint.put("revision", revision);
         checkpoint.put("protocol", fields.get("protocol"));
         checkpoint.put("configSha256", configSha256);

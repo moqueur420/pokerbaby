@@ -1,6 +1,7 @@
 package io.pokerbaby.simulation;
 
 import io.pokerbaby.agents.AgentDescriptor;
+import io.pokerbaby.agents.ModelAdapter;
 import io.pokerbaby.agents.ModelInput;
 import io.pokerbaby.agents.ModelOutput;
 import io.pokerbaby.engine.Action;
@@ -12,6 +13,7 @@ import io.pokerbaby.engine.IllegalActionException;
 import io.pokerbaby.engine.PlayerView;
 
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * One hand with at most one outstanding turn. The controller owns this object.
@@ -64,11 +66,18 @@ public final class HandStepper implements AutoCloseable {
     private final long hand;
     private final HandPlayers players;
     private final Pb1.Streams streams;
+    private final ExperienceFile experience;
     private HandState state;
     private int decisions;
     private Step current;
 
     HandStepper(long unit, int leg, long hand, HandState state, HandPlayers players, Pb1.Streams streams) {
+        this(unit, leg, hand, state, players, streams, null);
+    }
+
+    HandStepper(long unit, int leg, long hand, HandState state, HandPlayers players, Pb1.Streams streams,
+                ExperienceFile experience) {
+        this.experience = experience;
         this.unit = unit;
         this.leg = leg;
         this.hand = hand;
@@ -147,17 +156,23 @@ public final class HandStepper implements AutoCloseable {
         SimulationException.checkInterrupted();
         int seat = state.actingSeat().orElseThrow();
         var random = seat == leg ? streams.a() : streams.b();
+        var descriptor = player().descriptor();
+        ModelInput.Features observation = null;
+        ModelAdapter.Decision choice = null;
         Action action;
         try {
-            action = switch (player()) {
-                case HandPlayers.Direct direct ->
-                        Objects.requireNonNull(direct.agent().decide(((Direct) request).view(), random));
-                case HandPlayers.Model model -> {
-                    var input = ((Evaluation) request).input();
-                    var output = supplied == null ? model.evaluator().evaluate(input) : supplied;
-                    yield model.adapter().resolve(input, output, random).action();
-                }
-            };
+            if (player() instanceof HandPlayers.Model model) {
+                var input = ((Evaluation) request).input();
+                observation = input.features();
+                var output = supplied == null ? model.evaluator().evaluate(input) : supplied;
+                choice = model.adapter().resolve(input, output, random);
+                action = choice.action();
+            } else {
+                var view = ((Direct) request).view();
+                if (experience != null) observation = ModelInput.observe(view);
+                var direct = (HandPlayers.Direct) player();
+                action = Objects.requireNonNull(direct.agent().decide(view, random));
+            }
         } catch (RuntimeException error) {
             throw failure(3, "Agent decision failed: " + error.getClass().getSimpleName(), error);
         }
@@ -169,6 +184,10 @@ public final class HandStepper implements AutoCloseable {
             throw failure(3, "Illegal agent action: " + rejected.code(), rejected);
         } catch (RuntimeException error) {
             throw failure(4, "Hand transition failed", error);
+        }
+        if (experience != null) {
+            experience.decision(new DecisionSample(unit, leg, hand, decisions, seat == leg ? "A" : "B",
+                    seat, descriptor, observation, action, Optional.ofNullable(choice)));
         }
         decisions++;
         current = next();

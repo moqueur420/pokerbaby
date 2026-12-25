@@ -47,7 +47,9 @@ class BatchTest {
         String source = settings(base, Map.of("mode", mode, "units", 17, "agentA", MODEL.agentId(),
                 "agentB", mode.equals("independent") ? SECOND.agentId() : MODEL.agentId(), "blockSize", 5));
         Files.writeString(config, source);
-        var expected = SimulationRunner.run(config, reference, registry());
+        var expected = SimulationRunner.run(config, reference, registry(), null, ExperienceSink.ndjson());
+        String records = ExperienceTest.confirmed(reference);
+        assertEquals(expected.decisions() + expected.hands(), records.lines().count());
         var replay = new ByteArrayOutputStream();
         SimulationRunner.reproduce(reference, 3, replay, registry());
         for (int threads : List.of(1, 4)) {
@@ -58,7 +60,8 @@ class BatchTest {
                 var out = temp.resolve("t" + threads + "-" + size);
                 var model = new TestModel();
                 var options = model.options(size);
-                assertEquals(expected, SimulationRunner.run(config, out, registry(), options));
+                assertEquals(expected, SimulationRunner.run(config, out, registry(), options, ExperienceSink.ndjson()));
+                assertEquals(records, ExperienceTest.confirmed(out));
                 assertTrue(model.largest.get() <= Math.min(size, options.maxTables()));
                 assertTrue(model.largest.get() >= (size == 1 ? 1 : 2));
                 for (String file : List.of("hands.ndjson", "summary.json", "results.sha256")) {

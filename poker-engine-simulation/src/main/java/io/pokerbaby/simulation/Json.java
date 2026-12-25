@@ -17,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Small integer-only JSON documents. Hand histories always go through HandHistoryJson. */
+/** Strict integer-only configuration reader and compact JSON encoders. */
 final class Json {
     private static final JsonFactory FACTORY = JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
@@ -83,6 +83,16 @@ final class Json {
         throw new IllegalArgumentException("Expected signed 64-bit integer: " + field);
     }
 
+    static byte[] recordBytes(String line) throws IOException {
+        if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new IOException("Multiple lines");
+        try (var parser = FACTORY.createParser(line)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) throw new IOException("Expected record object");
+            parser.skipChildren();
+            if (parser.nextToken() != null) throw new IOException("Multiple records");
+        }
+        return (line + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     static String encode(Object value) {
         var bytes = new ByteArrayOutputStream();
         try (var writer = FACTORY.createGenerator(bytes)) {
@@ -108,6 +118,8 @@ final class Json {
                 for (var item : items) write(writer, item);
                 writer.writeEndArray();
             }
+            case Boolean flag -> writer.writeBoolean(flag);
+            case Double n -> writer.writeNumber(n);
             case Integer n -> writer.writeNumber(n);
             case Long n -> writer.writeNumber(n);
             case BigInteger n -> writer.writeNumber(n);

@@ -27,17 +27,31 @@ final class UnitPlayer {
     private final AgentFactory agentA;
     private final AgentFactory agentB;
     private final LongFunction<Deck> decks;
+    private final ExperienceFile experience;
 
     UnitPlayer(RunConfig config, AgentRegistry registry) {
         this(config, registry, Deck::shuffled);
     }
 
     UnitPlayer(RunConfig config, AgentRegistry registry, LongFunction<Deck> decks) {
+        this.experience = null;
         this.config = config;
         config.validateAgents(registry);
         this.agentA = registry.require(config.agentA());
         this.agentB = registry.require(config.agentB());
         this.decks = decks;
+    }
+
+    private UnitPlayer(UnitPlayer source, ExperienceFile experience) {
+        this.config = source.config;
+        this.agentA = source.agentA;
+        this.agentB = source.agentB;
+        this.decks = source.decks;
+        this.experience = experience;
+    }
+
+    UnitPlayer recording(ExperienceFile file) {
+        return file == null ? this : new UnitPlayer(this, file);
     }
 
     HandStepper firstHand(long unit) {
@@ -130,11 +144,12 @@ final class UnitPlayer {
             var seeds = Pb1.seeds(config, unit, hand);
             var deck = decks.apply(seeds.deck());
             if (match != null) {
-                return new HandStepper(unit, 0, hand, match.nextHand(deck), players, seeds.streams());
+                return new HandStepper(unit, 0, hand, match.nextHand(deck), players, seeds.streams(), experience);
             }
             var meta = new HandMeta(config.mode() + "-" + unit + "-" + leg + "-0", leg == 0 ? FORWARD : REVERSE);
             var state = HandEngine.start(config.blinds(), meta, config.stacks(), button, deck);
-            return new HandStepper(unit, leg, 0, state, HandPlayers.create(agentA, agentB, unit, leg), seeds.streams());
+            return new HandStepper(unit, leg, 0, state, HandPlayers.create(agentA, agentB, unit, leg),
+                    seeds.streams(), experience);
         }
 
         HandStepper.Step advanceLocal(boolean deferModels) {
@@ -150,6 +165,9 @@ final class UnitPlayer {
             var finished = (HandStepper.Finished) table.current();
             long hand = match == null ? 0 : match.completedHands();
             try {
+                if (experience != null) {
+                    experience.end(HandEnd.of(unit, leg, hand, finished.result()), finished.decisions());
+                }
                 totals.settled(finished.result(), leg, finished.decisions());
                 output.hand(unit, finished.history());
             } catch (HistoryFormatException error) {

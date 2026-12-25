@@ -29,20 +29,23 @@ record Block(long number, long from, long to) {
     }
 
     Prepared play(RunConfig config, UnitPlayer player, Path directory) throws IOException {
-        return play(config, player, directory, null);
+        return play(config, player, directory, null, null);
     }
 
-    Prepared play(RunConfig config, UnitPlayer player, Path directory, BatchService batches) throws IOException {
+    Prepared play(RunConfig config, UnitPlayer player, Path directory, BatchService batches,
+                  ExperienceSink.Factory factory) throws IOException {
         SimulationException.checkInterrupted();
         Path temp = Files.createDirectory(staging(directory));
         var totals = new Summary();
         var handDigest = Pb1.sha256();
         var hashDigest = Pb1.sha256();
         var historyDigest = Pb1.sha256();
+        var experienceDigest = factory == null ? null : Pb1.sha256();
         boolean export = !config.history().equals("none");
         try (var hashes = new DigestOutputStream(open(temp, "hashes.bin"), hashDigest);
              var histories = new DigestOutputStream(export ? open(temp, "hands.ndjson") : OutputStream.nullOutputStream(),
-                     historyDigest)) {
+                     historyDigest);
+             var experience = factory == null ? null : new ExperienceFile(temp, number, factory, experienceDigest)) {
             UnitPlayer.Output output = (unit, history) -> {
                 byte[] bytes = HandHistoryJson.write(history);
                 hashes.write(handDigest.digest(bytes));
@@ -51,7 +54,8 @@ record Block(long number, long from, long to) {
                     histories.write('\n');
                 }
             };
-            player.play(from, to, totals, output, batches);
+            player.recording(experience).play(from, to, totals, output, batches);
+            if (experience != null) experience.check(totals);
         }
         totals.validate(config, to - from);
         byte[] summary = RunFiles.json(totals.fields());
@@ -61,6 +65,10 @@ record Block(long number, long from, long to) {
         parts.put("summary.json", new Part(summary.length, hex(Pb1.sha256().digest(summary))));
         if (export) {
             parts.put("hands.ndjson", new Part(Files.size(temp.resolve("hands.ndjson")), hex(historyDigest.digest())));
+        }
+        if (experienceDigest != null) {
+            parts.put(ExperienceFile.NAME, new Part(Files.size(temp.resolve(ExperienceFile.NAME)),
+                    hex(experienceDigest.digest())));
         }
         for (String file : parts.keySet()) RunFiles.sync(temp.resolve(file));
         return new Prepared(this, totals, parts);

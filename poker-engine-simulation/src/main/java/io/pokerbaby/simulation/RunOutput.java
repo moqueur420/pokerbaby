@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +48,9 @@ final class RunOutput implements AutoCloseable {
             throw new SimulationException(4, "Unexpected block: " + prepared.block().number(), null);
         }
         prepared.totals().validate(config, block.to() - block.from());
-        var names = config.history().equals("none") ? Set.of("hashes.bin", "summary.json")
-                : Set.of("hashes.bin", "summary.json", "hands.ndjson");
+        var names = new HashSet<>(Set.of("hashes.bin", "summary.json"));
+        if (!config.history().equals("none")) names.add("hands.ndjson");
+        if (manifest.collectsExperience()) names.add(ExperienceFile.NAME);
         if (!prepared.parts().keySet().equals(names)
                 || prepared.parts().get("hashes.bin").bytes() != 32L * prepared.totals().hands) {
             throw new SimulationException(4, "Invalid block files: " + nextBlock, null);
@@ -101,7 +103,11 @@ final class RunOutput implements AutoCloseable {
         try (var dirs = Files.newDirectoryStream(directory.resolve("blocks"), ".work-*")) {
             for (Path dir : dirs) {
                 if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) continue;
-                for (String file : List.of("hashes.bin", "summary.json", "hands.ndjson", "block.json")) {
+                try (var chunks = Files.newDirectoryStream(dir, ".samples-*.tmp")) {
+                    for (Path chunk : chunks) Files.deleteIfExists(chunk);
+                }
+                for (String file : List.of("hashes.bin", "summary.json", "hands.ndjson", "block.json",
+                        ExperienceFile.NAME)) {
                     Files.deleteIfExists(dir.resolve(file));
                 }
                 Files.delete(dir);
