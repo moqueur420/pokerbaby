@@ -85,4 +85,4 @@ class SimulationReports(unittest.TestCase):
 if __name__ == "__main__":
     # Synthetic failures are expected here and must not enter the real workflow summary.
     os.environ.pop("GITHUB_STEP_SUMMARY", None)
-    unittest.main()
+    unittest.main(buffer=True)
