@@ -51,6 +51,7 @@ jobs:
         shell: bash
         run: |
           python ci/check_simulation.py
+          python -B ci/test_check_resume.py
           python ci/check_resume.py
 
       - name: Check two browser tabs and match settings in a private headless session

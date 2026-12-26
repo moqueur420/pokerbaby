@@ -33,6 +33,21 @@ def command(*args):
     return subprocess.run([*CLI, *map(str, args)], check=True, capture_output=True, timeout=300).stdout.decode()
 
 
+def read_live_checkpoint(point):
+    """Read one snapshot while Java is publishing checkpoints."""
+    # Windows can deny a read during atomic replacement. Match RunFiles.moveWithRetry.
+    retries = 6
+    for attempt in range(retries + 1):
+        try:
+            return point.read_bytes()
+        except FileNotFoundError:
+            return None  # The first checkpoint may not exist yet.
+        except PermissionError:
+            if os.name != "nt" or attempt == retries:
+                raise
+            time.sleep(0.01 * (2 ** attempt))
+
+
 def stop_early(work, args, folder):
     """Retain a real previous checkpoint as well as the one that survives process death."""
     point = folder / "checkpoint.json"
@@ -41,8 +56,8 @@ def stop_early(work, args, folder):
         try:
             deadline = time.monotonic() + 60
             while process.poll() is None and time.monotonic() < deadline:
-                if point.exists():
-                    snapshot = point.read_bytes()
+                snapshot = read_live_checkpoint(point)
+                if snapshot is not None:
                     number = json.loads(snapshot)["nextBlock"]
                     if previous is None and number >= 1:
                         previous = snapshot
