@@ -1,0 +1,17 @@
+# Shared pins for CPython 3.12. torch.onnx uses the built-in exporter + ONNX Script.
+filelock==3.20.3
+fsspec==2025.12.0
+Jinja2==3.1.6
+MarkupSafe==3.0.3
+ml-dtypes==0.5.4
+mpmath==1.3.0
+networkx==3.6.1
+numpy==2.3.5
+onnx==1.20.1
+onnx-ir==0.2.1
+onnxscript==0.6.2
+packaging==26.0
+protobuf==6.33.5
+setuptools==80.10.2
+sympy==1.14.0
+typing-extensions==4.15.0

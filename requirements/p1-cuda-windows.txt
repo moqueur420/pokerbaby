@@ -1,0 +1,4 @@
+# Windows x86-64 only. Use a separate environment.
+--extra-index-url https://download.pytorch.org/whl/cu128
+-r p1-common.txt
+torch==2.11.0+cu128

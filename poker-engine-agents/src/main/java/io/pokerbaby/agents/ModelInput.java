@@ -9,6 +9,7 @@ import io.pokerbaby.engine.PlayerView;
 import io.pokerbaby.engine.SeatChips;
 import io.pokerbaby.engine.Street;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,9 @@ import java.util.Optional;
  * belong in the model input tensor.
  */
 public final class ModelInput {
+    /** Number of float32 values in hu-features-v1, excluding the mask. */
+    public static final int HU_FEATURE_COUNT = 128;
+
     /**
      * Visible information before a decision, without a history header or transport metadata.
      * @param seat acting player
@@ -68,6 +72,7 @@ public final class ModelInput {
 
     private final AgentDescriptor descriptor;
     private final Features features;
+    private final float[] x;
     private final List<Optional<Action>> actions;
     private final List<Boolean> mask;
 
@@ -89,21 +94,45 @@ public final class ModelInput {
     ModelInput(AgentDescriptor descriptor, PlayerView view) {
         this.descriptor = descriptor;
         features = observe(view);
-        actions = options(view.legalActions());
+        boolean hu = ModelAdapter.HU_FEATURES_VERSION.equals(descriptor.observationVersion());
+        x = hu ? HeadsUpFeatures.encode(features) : null;
+        actions = options(features, hu);
         mask = actions.stream().map(Optional::isPresent).toList();
         if (!mask.contains(true)) {
             throw new IllegalArgumentException("No legal model action");
         }
     }
 
-    private static List<Optional<Action>> options(LegalActions legal) {
-        var range = legal.bet().or(legal::raise);
-        var min = range.map(r -> legal.canBet() ? Action.betTo(r.minTo()) : Action.raiseTo(r.minTo()));
-        var max = range.filter(r -> r.minTo() != r.maxTo())
-                .map(r -> legal.canBet() ? Action.betTo(r.maxTo()) : Action.raiseTo(r.maxTo()));
-        return List.of(legal.canFold() ? Optional.of(Action.fold()) : Optional.empty(),
-                legal.canCheck() ? Optional.of(Action.check()) : Optional.empty(),
-                legal.canCall() ? Optional.of(Action.call()) : Optional.empty(), min, max);
+    private static List<Optional<Action>> options(Features position, boolean potGrid) {
+        var legal = position.legalActions();
+        int size = potGrid ? 8 : 5;
+        var moves = new ArrayList<Optional<Action>>(size);
+        moves.add(legal.canFold() ? Optional.of(Action.fold()) : Optional.empty());
+        moves.add(legal.canCheck() ? Optional.of(Action.check()) : Optional.empty());
+        moves.add(legal.canCall() ? Optional.of(Action.call()) : Optional.empty());
+        var range = legal.bet().or(legal::raise).orElse(null);
+        if (range == null) {
+            while (moves.size() < size) moves.add(Optional.empty());
+        } else {
+            long previous = range.minTo();
+            moves.add(wager(legal, previous));
+            if (potGrid) {
+                long called = position.streetBets().get(position.seat()) + legal.callAmount();
+                long pot = position.pot() + legal.callAmount();
+                // Street totals are nondecreasing. Keep only the first index at each size.
+                for (int d = 3; d >= 1; d--) {
+                    long to = Math.clamp(called + (pot + d / 2) / d, range.minTo(), range.maxTo());
+                    moves.add(to == previous ? Optional.empty() : wager(legal, to));
+                    previous = to;
+                }
+            }
+            moves.add(previous == range.maxTo() ? Optional.empty() : wager(legal, range.maxTo()));
+        }
+        return List.copyOf(moves);
+    }
+
+    private static Optional<Action> wager(LegalActions legal, long to) {
+        return Optional.of(legal.canBet() ? Action.betTo(to) : Action.raiseTo(to));
     }
 
     /**
@@ -123,7 +152,17 @@ public final class ModelInput {
     }
 
     /**
-     * Lists the actions in FOLD, CHECK, CALL, minimum, maximum order.
+     * Copies the cached hu-features-v1 vector, in acting-player-first order.
+     * @return an independent copy of the 128 values
+     * @throws IllegalStateException if the request uses the legacy P0 schema
+     */
+    public float[] x() {
+        if (x == null) throw new IllegalStateException("No tensor for " + descriptor.observationVersion());
+        return x.clone();
+    }
+
+    /**
+     * Lists the five P0 or eight P1 actions in their versioned index order.
      * @return immutable mapping with empty entries for forbidden or duplicate moves
      */
     public List<Optional<Action>> actions() {

@@ -1,0 +1,27 @@
+{
+  "planVersion": 1,
+  "seed": "42",
+  "device": "cpu",
+  "iterations": 2,
+  "pairsPerIteration": 20,
+  "table": {
+    "stacks": [
+      10000,
+      10000
+    ],
+    "smallBlind": 50,
+    "bigBlind": 100,
+    "buttonSeat": 0
+  },
+  "opponents": "pool-v1",
+  "ppo": "ppo-v1",
+  "simulation": {
+    "threads": 2,
+    "blockSize": 4,
+    "maxTables": 16,
+    "batchSize": 8,
+    "collectMillis": 5,
+    "timeoutMillis": 5000
+  },
+  "evaluation": "off"
+}

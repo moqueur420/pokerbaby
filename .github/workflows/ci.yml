@@ -42,10 +42,17 @@ jobs:
       - name: Set up Gradle and validate Wrapper
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Set up Python for the CPU training checks
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements/p1-*.txt
+
       - name: Build, run fast tests, and verify coverage
         shell: bash
         run: |
-          ./gradlew build :poker-engine-core:optimizationCoverage :poker-engine-simulation:installDist :poker-engine-simulation:benchmarkClasses :poker-engine-web:installDist --no-daemon --stacktrace
+          ./gradlew build :poker-engine-core:optimizationCoverage :poker-engine-simulation:installDist :poker-engine-simulation:benchmarkClasses :poker-engine-training:installDist :poker-engine-web:installDist --no-daemon --stacktrace
 
       - name: Verify the installed simulator across a forced process stop
         shell: bash
@@ -53,6 +60,20 @@ jobs:
           python ci/check_simulation.py
           python -B ci/test_check_resume.py
           python ci/check_resume.py
+
+      - name: Verify the P1 schemas, CPU training and recovery
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python=.venv/Scripts/python.exe
+          else
+            python=.venv/bin/python
+          fi
+          "$python" -m pip install --only-binary=:all: -r requirements/p1-cpu.txt
+          "$python" -m pip check
+          "$python" -m pokerbaby_train doctor --device cpu
+          "$python" -m unittest discover -s tests/p1 -v
 
       - name: Check two browser tabs and match settings in a private headless session
         if: runner.os == 'Linux'

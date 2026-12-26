@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 rootProject.name = "pokerbaby"
 
 include("poker-engine-core", "poker-engine-json", "poker-engine-agents", "poker-engine-simulation", "poker-engine-demo", "poker-engine-web")
+include("poker-engine-onnx", "poker-engine-training")

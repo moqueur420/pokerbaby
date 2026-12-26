@@ -8,7 +8,7 @@ import java.util.OptionalDouble;
 import java.util.random.RandomGenerator;
 
 /**
- * Two-stage adapter for the P0 discrete model. Preparation and evaluation never
+ * Two-stage adapter for a versioned discrete model. Preparation and evaluation never
  * receive a generator. Only resolution can consume the acting player's stream.
  * @param descriptor fixed strategy and model versions
  */
@@ -17,6 +17,10 @@ public record ModelAdapter(AgentDescriptor descriptor) {
     public static final String OBSERVATION_VERSION = "visible-position-v1";
     /** Indices 0 through 4 are fold, check, call, minimum wager and maximum wager. */
     public static final String ACTION_VERSION = "min-max-v1";
+    /** P1 position, encoded from the acting player's observation alone. */
+    public static final String HU_FEATURES_VERSION = "hu-features-v1";
+    /** P1 fold, check, call, minimum, third pot, half pot, pot and maximum. */
+    public static final String POT_GRID_VERSION = "pot-grid-v1";
 
     /** Rejects incompatible schemas before the first hand. */
     public ModelAdapter {
@@ -24,11 +28,13 @@ public record ModelAdapter(AgentDescriptor descriptor) {
     }
 
     static void checkSchemas(AgentDescriptor descriptor) {
-        if (!OBSERVATION_VERSION.equals(descriptor.observationVersion())) {
-            throw new IllegalArgumentException("Unsupported observationVersion");
-        }
-        if (!ACTION_VERSION.equals(descriptor.actionVersion())) {
-            throw new IllegalArgumentException("Unsupported actionVersion");
+        String actions = switch (descriptor.observationVersion()) {
+            case OBSERVATION_VERSION -> ACTION_VERSION;
+            case HU_FEATURES_VERSION -> POT_GRID_VERSION;
+            default -> throw new IllegalArgumentException("Unsupported observationVersion");
+        };
+        if (!actions.equals(descriptor.actionVersion())) {
+            throw new IllegalArgumentException("Unsupported actionVersion for " + descriptor.observationVersion());
         }
     }
 

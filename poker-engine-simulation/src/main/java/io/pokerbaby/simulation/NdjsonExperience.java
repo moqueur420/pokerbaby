@@ -10,7 +10,11 @@ import java.util.List;
 import java.util.Map;
 
 /** Deterministic reference encoding, independent of delivery keys and worker order. */
-final class NdjsonExperience implements ExperienceSink {
+record NdjsonExperience(boolean includeTensor) implements ExperienceSink {
+    NdjsonExperience() {
+        this(false);
+    }
+
     private static Map<String, Object> key(String type, long unit, int leg, long hand) {
         var row = new LinkedHashMap<String, Object>();
         row.put("type", type);
@@ -30,6 +34,7 @@ final class NdjsonExperience implements ExperienceSink {
         row.put("action", action(sample.action()));
         sample.model().ifPresent(choice -> {
             var model = new LinkedHashMap<String, Object>();
+            if (includeTensor) model.put("x", choice.input().x());
             model.put("mask", choice.input().mask());
             model.put("actions", choice.input().actions().stream()
                     .map(option -> option.map(NdjsonExperience::action).orElse(null)).toList());

@@ -118,6 +118,11 @@ final class Json {
                 for (var item : items) write(writer, item);
                 writer.writeEndArray();
             }
+            case float[] vector -> {
+                writer.writeStartArray();
+                for (float element : vector) writer.writeNumber(element);
+                writer.writeEndArray();
+            }
             case Boolean flag -> writer.writeBoolean(flag);
             case Double n -> writer.writeNumber(n);
             case Integer n -> writer.writeNumber(n);

@@ -73,4 +73,12 @@ public interface ExperienceSink extends AutoCloseable {
     static Factory ndjson() {
         return new Factory("experience-v1", Map.of(), block -> new NdjsonExperience());
     }
+
+    /**
+     * Includes the exact P1 tensor used to make each model decision.
+     * @return factory for training, with the original direct-agent and hand-end records
+     */
+    static Factory ppo() {
+        return new Factory("ppo-experience-v1", Map.of(), block -> new NdjsonExperience(true));
+    }
 }
