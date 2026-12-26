@@ -22,3 +22,6 @@ Thumbs.db
 # Local JVM diagnostics
 hs_err_pid*.log
 replay_pid*.log
+
+# Local Graphify output
+graphify-out/

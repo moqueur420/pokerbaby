@@ -1,0 +1,29 @@
+# Workspace and build output
+.git/
+.idea/
+.vscode/
+.gradle/
+.gradle-bootstrap/
+target/
+build/
+out/
+node_modules/
+.venv/
+.venv*/
+__pycache__/
+graphify-out/
+*.class
+*.jar
+*.log
+
+# Credentials, model weights and binary data
+.env
+.env.*
+*.pem
+*.key
+*.pt
+*.pth
+*.onnx
+*.pkl
+*.npy
+*.npz
