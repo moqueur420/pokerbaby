@@ -19,6 +19,8 @@ import io.pokerbaby.engine.MatchState;
 import io.pokerbaby.engine.PlayerView;
 import io.pokerbaby.engine.SeatChips;
 import io.pokerbaby.engine.Street;
+import io.pokerbaby.engine.json.HandHistoryJson;
+import io.pokerbaby.simulation.SimulationRunner;
 
 /** Entry point for the poker engine demonstration. */
 public final class PokerBabyDemo {
@@ -28,9 +30,22 @@ public final class PokerBabyDemo {
     /**
      * Plays consecutive hands with a fixed illustrative betting policy.
      *
-     * @param args optional numeric seed and positive hand limit; defaults to 42 and 2
+     * @param args optional numeric seed and positive hand limit, or agents followed by seed and limit
      */
     public static void main(String[] args) {
+        if (args.length > 0 && args[0].equals("agents")) {
+            if (args.length != 3) throw new IllegalArgumentException("Usage: PokerBabyDemo agents seed maxHands");
+            var result = SimulationRunner.playMatch(Long.parseLong(args[1]), Long.parseLong(args[2]), history -> {
+                System.out.writeBytes(HandHistoryJson.write(history));
+                System.out.write('\n');
+            });
+            System.out.flush();
+            if (System.out.checkError()) throw new IllegalStateException("Cannot write histories");
+            String outcome = result.isOver() ? result.playerIds().get(result.winnerSeat().orElseThrow()) : "LIMIT";
+            System.err.println("match-0 hands=" + result.completedHands() + " stacks=" + result.stacks()
+                    + " outcome=" + outcome);
+            return;
+        }
         if (args.length > 2) {
             throw new IllegalArgumentException("Usage: PokerBabyDemo [seed] [maxHands]");
         }

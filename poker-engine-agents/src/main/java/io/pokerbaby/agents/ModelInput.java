@@ -71,14 +71,24 @@ public final class ModelInput {
     private final List<Optional<Action>> actions;
     private final List<Boolean> mask;
 
-    ModelInput(AgentDescriptor descriptor, PlayerView view) {
+    /**
+     * Extracts the same visible data for a direct strategy without creating
+     * artificial model predictions or a discrete action grid.
+     * @param view current actor's pre-action view
+     * @return detached position without run or player identifiers
+     */
+    public static Features observe(PlayerView view) {
         if (view.isComplete() || !view.isMyTurn()) {
             throw new IllegalArgumentException("Expected a pending decision for the viewer");
         }
-        this.descriptor = descriptor;
-        features = new Features(view.seat(), view.buttonSeat(), view.config(), view.history().header().startingStacks(),
+        return new Features(view.seat(), view.buttonSeat(), view.config(), view.history().header().startingStacks(),
                 view.street(), view.holeCards(), view.board(), view.stacks(), view.streetBets(), view.contributions(),
                 view.lastRaiseIncrement(), view.history().events(), view.legalActions());
+    }
+
+    ModelInput(AgentDescriptor descriptor, PlayerView view) {
+        this.descriptor = descriptor;
+        features = observe(view);
         actions = options(view.legalActions());
         mask = actions.stream().map(Optional::isPresent).toList();
         if (!mask.contains(true)) {

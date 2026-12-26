@@ -1,0 +1,5 @@
+{
+    "workbench.externalBrowser": "chrome",
+    "workbench.browser.openLocalhostLinks": false,
+    "java.configuration.updateBuildConfiguration": "automatic"
+}
