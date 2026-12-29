@@ -135,7 +135,7 @@ final class BatchService implements AutoCloseable {
             try {
                 new ModelAdapter(input.descriptor()).validate(input, reply.output());
             } catch (RuntimeException error) {
-                throw row.table.evaluationFailure("Invalid batch response for position", error);
+                throw row.table.evaluationFailure("Invalid batch response for position: " + error.getMessage(), error);
             }
         }
         // Make the group visible only after checking every index, mask, version and estimate.

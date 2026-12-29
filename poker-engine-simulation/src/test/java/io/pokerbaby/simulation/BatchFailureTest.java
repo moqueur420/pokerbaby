@@ -1,5 +1,9 @@
 package io.pokerbaby.simulation;
 
+import io.pokerbaby.agents.AgentDescriptor;
+import io.pokerbaby.agents.AgentFactory;
+import io.pokerbaby.agents.AgentRegistry;
+import io.pokerbaby.agents.ModelAdapter;
 import io.pokerbaby.agents.ModelOutput;
 import io.pokerbaby.engine.Deck;
 import io.pokerbaby.engine.GameConfig;
@@ -19,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
@@ -86,9 +91,76 @@ class BatchFailureTest {
     }
 
     private static HandStepper hand(int unit, Pb1.Streams streams) {
+        return hand(unit, streams, FACTORY);
+    }
+
+    private static HandStepper hand(int unit, Pb1.Streams streams, AgentFactory.Model factory) {
         var state = HandEngine.start(GameConfig.DEFAULT, new HandMeta("test", List.of("A", "B")),
                 SeatChips.of(10000, 10000), 0, Deck.shuffled(unit));
-        return new HandStepper(unit, 0, 0, state, HandPlayers.create(FACTORY, FACTORY, unit, 0), streams);
+        return new HandStepper(unit, 0, 0, state, HandPlayers.create(factory, factory, unit, 0), streams);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"foreign", "duplicate", "timeout", "version"})
+    void ppoRejectsBadGroupBeforeEitherDrawOrBlockCommit(String fault) throws IOException {
+        var current = new AgentDescriptor("G0", ModelAdapter.HU_FEATURES_VERSION, ModelAdapter.POT_GRID_VERSION,
+                Optional.of("G0"), Optional.of("a".repeat(64)), Optional.empty());
+        var old = new AgentDescriptor("G1", ModelAdapter.HU_FEATURES_VERSION, ModelAdapter.POT_GRID_VERSION,
+                Optional.of("G1"), Optional.of("b".repeat(64)), Optional.empty());
+        var model = factory(current);
+        var registry = AgentRegistry.standard();
+        registry.register(model);
+        var config = settings("pairs", Map.of("agentA", "G0", "agentB", "G0", "units", 2, "blockSize", 2));
+        var first = new Pb1(42, 17, -29).streams();
+        var second = new Pb1(42, 123, 456).streams();
+        try (var a = hand(0, first, model); var b = hand(1, second, model);
+             var other = hand(9, new Pb1(42, 3, 4).streams(), model)) {
+            var one = a.current();
+            var two = b.current();
+            var foreign = (HandStepper.Evaluation) other.current();
+            var evaluator = new BatchEvaluator() {
+                @Override public boolean supports(AgentDescriptor id) { return current.equals(id); }
+
+                @Override public List<Reply> evaluate(List<HandStepper.Evaluation> requests) throws Exception {
+                    if (fault.equals("timeout")) new CountDownLatch(1).await();
+                    var replies = new ArrayList<Reply>();
+                    for (var request : requests) {
+                        boolean last = request == requests.getLast();
+                        var key = request.requestId();
+                        if (last && fault.equals("duplicate")) key = requests.getFirst().requestId();
+                        if (last && fault.equals("foreign")) key = foreign.requestId();
+                        var weights = request.input().mask().stream().map(flag -> flag ? 1d : 0d).toList();
+                        var id = last && fault.equals("version") ? old : current;
+                        replies.add(new Reply(key, new ModelOutput.Policy(request.input(), id, weights, OptionalDouble.of(0))));
+                    }
+                    return replies;
+                }
+            };
+            var options = new BatchOptions(evaluator, 16, 2, 1000, fault.equals("timeout") ? 100 : 5000);
+            try (var service = new BatchService(options, config(config))) {
+                assertThrows(SimulationException.class, () -> service.advance(List.of(a, b)));
+                assertSame(one, a.current());
+                assertSame(two, b.current());
+                assertEquals(new Random(17).nextLong(), first.a().nextLong());
+                assertEquals(new Random(-29).nextLong(), first.b().nextLong());
+                assertEquals(new Random(123).nextLong(), second.a().nextLong());
+                assertEquals(new Random(456).nextLong(), second.b().nextLong());
+            }
+            var output = temp.resolve("rejected");
+            var source = Files.writeString(temp.resolve("config.json"), config);
+            var failure = assertThrows(SimulationException.class, () ->
+                    SimulationRunner.run(source, output, registry, options, ExperienceSink.ppo()));
+            String reason = switch (fault) {
+                case "foreign" -> "unknown requestId";
+                case "duplicate" -> "duplicate requestId";
+                case "timeout" -> "timed out";
+                default -> "Incompatible model descriptor";
+            };
+            for (String part : List.of(reason, "unit=", "leg=0", "handIndex=0", "decisionIndex=0", "agentId=G0")) {
+                assertTrue(failure.description().contains(part), failure.description());
+            }
+            assertNoPublication(output, 3);
+        }
     }
 
     private Path input() throws IOException {

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokerBaby · Диапазоны стартовых рук</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f1;color:#102926;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1240px,96%);margin:24px auto}
+header,section,aside{background:white;border:1px solid #dfe5df;border-radius:16px;padding:20px}
+header{background:#092f2b;color:#effbf4;padding:24px}
+small{font-size:13px;color:#57706b}
+header small{color:#99dac6;letter-spacing:.08em}
+h1,h2,p{margin:0 0 10px}
+h1{font-size:clamp(23px,3vw,34px);line-height:1.15;margin:8px 0}
+h2{font-size:19px}
+label{display:flex;flex-direction:column;gap:4px;font-weight:600;flex:1}
+.filters{display:flex;flex-wrap:wrap;gap:12px;padding:16px 0}
+select,button{font:inherit;color:inherit;cursor:pointer;background:white}
+select{font-size:15px;padding:10px;border:1px solid #b0c7bf;border-radius:8px;min-width:145px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(295px,30%);gap:14px;align-items:start}
+section{min-width:0}
+.scroll{overflow:auto;padding:5px;margin:6px -5px}
+#grid{display:grid;grid-template-columns:22px repeat(13,1fr);gap:3px;min-width:590px;align-items:center;text-align:center}
+.cell{padding:0;min-height:44px;aspect-ratio:1.1;width:100%;border:0;border-radius:5px;line-height:1.18}
+.cell b{display:block;font-size:13px}
+.cell span{font-size:12px}
+.cell[aria-pressed=true]{outline:3px solid #ed922a;outline-offset:0}
+.cell:hover,.cell:focus-visible{outline:2px solid #ea7020;outline-offset:1px}
+#average{font-size:24px;color:#126557;font-weight:700}
+#hand{font-size:32px;margin:0}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0}
+th,td{text-align:right;padding:8px 3px;border-bottom:1px solid #e4e9e5}
+th:first-child,td:first-child{text-align:left}
+td small{display:block;font-size:12px}
+.active{background:#d9f3e5}
+#score{font-size:14px}
+#sha{display:block;font-size:12px;color:#56746e;overflow-wrap:anywhere}
+.muted{background:#f1f3f5;background-image:repeating-linear-gradient(45deg,transparent 0 5px,#e6ebeb 5px 6px)}
+aside p{color:#45645d}
+@media(max-width:930px){.layout{grid-template-columns:1fr}section,aside{padding:14px}main{margin:10px auto}}
+</style>
+<main>
+<header>
+ <small>♠ POKERBABY · P1.7.1 · RANGE169</small>
+ <h1>Диапазоны стартовых рук</h1>
+ <p id="score"></p>
+ <small>Отбор против пяти встроенных ботов. Независимая проверка силы проводится в P1.8.</small>
+</header>
+<div class="filters">
+ <label>Поколение<select id="generation"></select></label>
+ <label>Ситуация<select id="spot">
+  <option>BTN · первый ход</option><option>BB · после лимпа</option>
+  <option>BB · против 2 BB</option><option>BB · против 3 BB</option>
+ </select></label>
+ <label>Действие<select id="action"></select></label>
+ <label>Источник<select id="metric"><option>Вероятность сети</option><option>Сыгранные руки</option></select></label>
+</div>
+<div class="layout">
+<section>
+ <div id="average"></div>
+ <small id="subtitle"></small>
+ <div class="scroll"><div id="grid" role="group" aria-label="Стартовые руки"></div></div>
+ <small>Выберите ячейку мышью или стрелками. Чем темнее цвет, тем выше доля действия. Прочерк означает отсутствие наблюдений.</small>
+</section>
+<aside aria-live="polite">
+ <small id="kind"></small>
+ <h2 id="hand"></h2>
+ <p id="count"></p>
+ <table><thead><tr><th>Ход</th><th>Сеть</th><th>В игре</th></tr></thead><tbody id="moves"></tbody></table>
+ <h2>Как читать матрицу</h2>
+ <p>Пары расположены на диагонали. Выше находятся одномастные руки, ниже — разномастные. Каждая пара представлена 6 сочетаниями, одномастная рука — 4, разномастная — 12.</p>
+ <p>Сеть оценена на 1 326 сочетаниях. В игре показаны решения на отборочных колодах. Крупные расхождения возможны при малом числе наблюдений.</p>
+ <p>Стартовые стеки 100 BB. Размер повышения означает полный вклад игрока за улицу.</p>
+ <small>SHA-256 модели</small>
+ <code id="sha"></code>
+</aside>
+</div>
+</main>
+<script type="application/json" id="data"><!--DATA--></script>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const {charts,leader}=JSON.parse(byId('data').textContent);
+const generation=byId('generation'), spot=byId('spot'), action=byId('action'), metric=byId('metric');
+const cells=[], ranks='AKQJT98765432';
+let chosen=14;
+const sum=items=>items.reduce((v,n)=>v+n,0);
+const format=(v,d=1)=>v==null?'—':(100*v).toFixed(d).replace('.',',')+' %';
+const amount=(values,key)=>key==='raise'?sum(values.slice(3)):values[Number(key)];
+const optionName=name=>{
+ if(name==='RAISE:10000')return 'Олл-ин · 100 BB';
+ if(name==='CALL'&&spot.selectedIndex===0)return 'Лимп';
+ if(name.startsWith('RAISE:'))return 'Рейз до '+(Number(name.split(':')[1])/100).toLocaleString('ru')+' BB';
+ return {FOLD:'Фолд',CALL:'Колл',CHECK:'Чек'}[name];
+};
+function selectedSpot(){return charts[generation.selectedIndex].spots[spot.selectedIndex]}
+function refreshChoices(){
+ const old=action.value;
+ action.replaceChildren(new Option('Все повышения','raise'));
+ selectedSpot().actions.forEach((v,i)=>{if(v!=='-')action.add(new Option(optionName(v),i))});
+ if(Array.from(action.options).some(o=>o.value===old))action.value=old;
+}
+function probability(row){
+ if(!metric.selectedIndex)return amount(row.p,action.value);
+ const n=sum(row.observed);
+ return n?amount(row.observed,action.value)/n:null;
+}
+function details(i){
+ cells[chosen].tabIndex=-1;
+ cells[chosen].setAttribute('aria-pressed','false');
+ chosen=i;
+ cells[i].tabIndex=0;
+ cells[i].setAttribute('aria-pressed','true');
+ const s=selectedSpot(),c=s.classes[i],n=sum(c.observed);
+ byId('kind').textContent=({4:'Одномастные',6:'Пара',12:'Разномастные'})[c.n]+' · '+c.n+' сочет.';
+ byId('hand').textContent=c.name;
+ byId('count').textContent='Решений на отборе — '+n;
+ const rows=byId('moves');
+ rows.replaceChildren();
+ for(const opt of action.options){
+  const k=opt.value, tr=rows.insertRow();
+  if(k===action.value)tr.className='active';
+  tr.insertCell().textContent=opt.text;
+  tr.insertCell().textContent=format(amount(c.p,k),2);
+  const actual=tr.insertCell();
+  actual.textContent='—';
+  if(n){
+   const count=amount(c.observed,k),sample=document.createElement('small');
+   actual.textContent=format(count/n,2);
+   sample.textContent=count+' / '+n;
+   actual.append(sample);
+  }
+ }
+}
+function draw(){
+ const chart=charts[generation.selectedIndex], s=selectedSpot();
+ byId('score').textContent='G'+chart.generation+' · '+chart.score.toFixed(4).replace('.',',')+' BB/100 на отборе'+(chart.generation===leader?' · кандидат':'');
+ byId('sha').textContent=chart.sha;
+ byId('average').textContent=action.selectedOptions[0].text+' · '+format(probability(s),2);
+ byId('subtitle').textContent=metric.selectedIndex?'По сыгранным раздачам, решений — '+sum(s.observed):'Среднее по всем сочетаниям с учётом их количества в классе';
+ s.classes.forEach((c,i)=>{
+  const v=probability(c),cell=cells[i];
+  cell.classList.toggle('muted',v==null);
+  cell.style.backgroundColor=v==null?'':'hsl(165 52% '+(96-76*v)+'%)';
+  cell.style.color=v>.63?'white':'#102926';
+  cell.lastChild.textContent=v==null?'—':Math.round(100*v)+'%';
+  cell.title=c.name+' · '+format(v,2);
+  cell.setAttribute('aria-label',cell.title);
+ });
+ details(chosen);
+}
+function axis(text){const node=document.createElement('b');node.textContent=text;byId('grid').append(node)}
+charts.forEach(c=>generation.add(new Option('G'+c.generation+(c.generation===leader?' · кандидат':''),c.generation)));
+generation.value=String(leader);
+axis('');
+for(const r of ranks)axis(r);
+charts[0].spots[0].classes.forEach((c,i)=>{
+ if(i%13===0)axis(ranks[i/13]);
+ const button=document.createElement('button'), title=document.createElement('b');
+ title.textContent=c.name;
+ button.append(title,document.createElement('span'));
+ button.className='cell';
+ button.tabIndex=-1;
+ button.onclick=()=>details(i);
+ button.onkeydown=e=>{
+  const col=i%13;
+  const j={ArrowUp:i-13,ArrowDown:i+13,ArrowLeft:col?i-1:i,ArrowRight:col===12?i:i+1,Home:i-col,End:i-col+12}[e.key];
+  if(j===undefined)return;
+  e.preventDefault();
+  if(j>=0&&j<169){details(j);cells[j].focus()}
+ };
+ cells.push(button);byId('grid').append(button);
+});
+refreshChoices();
+draw();
+generation.onchange=action.onchange=metric.onchange=draw;
+spot.onchange=()=>{refreshChoices();draw()};
+</script>
+</html>

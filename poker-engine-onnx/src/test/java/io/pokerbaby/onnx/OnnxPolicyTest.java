@@ -24,6 +24,20 @@ class OnnxPolicyTest {
     }
 
     @Test
+    void validateEveryScoreBeforeMasking() {
+        var mask = List.of(true, false, true, false, false, false, false, false);
+        assertThrows(IllegalArgumentException.class, () -> OnnxPolicy.weights(new float[7], mask));
+        assertThrows(IllegalArgumentException.class, () -> OnnxPolicy.weights(new float[8], mask.subList(0, 7)));
+        for (float invalid : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}) {
+            for (int index : new int[]{0, 1}) {
+                var logits = new float[8];
+                logits[index] = invalid;
+                assertThrows(IllegalArgumentException.class, () -> OnnxPolicy.weights(logits, mask));
+            }
+        }
+    }
+
+    @Test
     void rejectsWrongSchemaAndDigestBeforeInterpretingModelBytes() {
         byte[] content = {42};
         AgentDescriptor legacy = descriptor(ModelAdapter.OBSERVATION_VERSION, ModelAdapter.ACTION_VERSION);

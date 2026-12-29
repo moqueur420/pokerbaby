@@ -201,6 +201,47 @@ class HeadsUpInputTest {
     }
 
     @Test
+    void policyUsesOneDrawAtTheBoundaryAndForAForcedCheck() {
+        var callOrFold = input(play(start(150, 10000), Action.raiseTo(150)));
+        var value = OptionalDouble.of(-1.25);
+        var equal = new ModelOutput.Policy(callOrFold, MODEL, List.of(1d, 0d, 1d, 0d, 0d, 0d, 0d, 0d), value);
+        for (double u : new double[]{0.49, 0.50, Math.nextDown(1.0)}) {
+            var random = new ScriptedRandom().roll(u);
+            var choice = ADAPTER.resolve(callOrFold, equal, random);
+            random.verifyConsumed();
+            assertEquals(u < 0.5 ? 0 : 2, choice.index());
+            assertEquals(-StrictMath.log(2), choice.logProb().orElseThrow());
+            assertEquals(value, choice.value());
+        }
+
+        var view = play(start(10000, 10000), Action.call()).viewFor(1);
+        var checkOnly = new LegalActions(false, true, 0, Optional.empty(), Optional.empty());
+        var forced = ADAPTER.prepare(with(view, view.contributions(), checkOnly));
+        var policy = new ModelOutput.Policy(forced, MODEL, List.of(0d, 1d, 0d, 0d, 0d, 0d, 0d, 0d), value);
+        var random = new ScriptedRandom().roll(0.75);
+        var choice = ADAPTER.resolve(forced, policy, random);
+        random.verifyConsumed();
+        assertEquals(Action.check(), choice.action());
+        assertEquals(0.0, choice.logProb().orElseThrow());
+    }
+
+    @Test
+    void malformedEightActionPoliciesNeverAdvanceThePlayerStream() {
+        var input = input(start(10000, 10000));
+        var random = new ScriptedRandom();
+        for (var weights : List.of(List.of(1d), List.of(0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d),
+                List.of(1d, 0d, -1d, 0d, 0d, 0d, 0d, 0d), List.of(1d, 1d, 0d, 0d, 0d, 0d, 0d, 0d),
+                List.of(Double.NaN, 0d, 1d, 0d, 0d, 0d, 0d, 0d),
+                List.of(1d, 0d, Double.POSITIVE_INFINITY, 0d, 0d, 0d, 0d, 0d))) {
+            var policy = new ModelOutput.Policy(input, MODEL, weights, OptionalDouble.of(0));
+            assertThrows(IllegalArgumentException.class, () -> ADAPTER.resolve(input, policy, random));
+        }
+        var invalidValue = new ModelOutput.Policy(input, MODEL, List.of(1d, 0d, 1d, 0d, 0d, 0d, 0d, 0d),
+                OptionalDouble.of(Double.NEGATIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> ADAPTER.resolve(input, invalidValue, random));
+    }
+
+    @Test
     void rejectMissingDecisionsAndCrossedSchemasBeforeActing() {
         var view = start(10000, 10000).viewFor(0);
         assertThrows(IllegalArgumentException.class, () -> ADAPTER.prepare(start(50, 100).viewFor(0)));

@@ -11,9 +11,12 @@ import subprocess
 import sys
 import tempfile
 
+from .plan import BASELINE, RANGE169
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "poker-engine-training" / "build"
 LIB = BUILD / "install" / "poker-engine-training" / "lib"
+NATIVE = LIB.parent / "native"
 SCHEMAS = {"observationVersion": "hu-features-v1", "actionVersion": "pot-grid-v1",
            "experienceVersion": "ppo-experience-v1"}
 
@@ -21,6 +24,29 @@ SCHEMAS = {"observationVersion": "hu-features-v1", "actionVersion": "pot-grid-v1
 def file_sha(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def peak_memory():
+    """Peak resident bytes of this trainer process since launch."""
+    if sys.platform != "win32":
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return peak if sys.platform == "darwin" else peak * 1024
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t), ("remaining", ctypes.c_size_t * 7)]
+
+    process = ctypes.windll.kernel32.GetCurrentProcess
+    process.restype = wintypes.HANDLE
+    counters = ProcessMemoryCounters()
+    counters.cb = ctypes.sizeof(counters)
+    if not ctypes.windll.psapi.GetProcessMemoryInfo(
+            wintypes.HANDLE(process()), ctypes.byref(counters), counters.cb):
+        raise ctypes.WinError()
+    return counters.PeakWorkingSetSize
 
 
 def _digest(paths):
@@ -53,14 +79,26 @@ def _packages():
     return versions
 
 
-def java(*args):
+def run_java(*args, timeout=None):
     launcher = BUILD / "launcher" / "java.txt"
     if not launcher.is_file() or not LIB.is_dir():
         raise RuntimeError("Java distribution missing. Run Gradle :poker-engine-training:installDist")
     executable = launcher.read_text(encoding="utf-8").strip()
-    cmd = [executable, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
-           "-cp", str(LIB / "*"), "io.pokerbaby.training.TrainingCli", *args]
-    process = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    cmd = [executable, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"]
+    if sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64"):
+        if not all((NATIVE / name).is_file() for name in ("onnxruntime.dll", "onnxruntime4j_jni.dll")):
+            raise RuntimeError("Missing native libraries. Rebuild :poker-engine-training:installDist")
+        cmd.append(f"-Donnxruntime.native.path={NATIVE}")
+    # ORT still creates an empty working directory even with a preinstalled
+    # native library. Let the parent remove that directory after JVM exit.
+    with tempfile.TemporaryDirectory(prefix="pb1-jvm-", dir=BUILD) as work:
+        cmd.extend([f"-Djava.io.tmpdir={work}", "-cp", str(LIB / "*"), *args])
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout)
+
+
+def java(*args):
+    process = run_java("io.pokerbaby.training.TrainingCli", *args)
     if process.returncode:
         raise RuntimeError(f"Java {args[0]} failed ({process.returncode}): {process.stderr.strip()}")
     return process.stdout
@@ -93,19 +131,19 @@ def _processor():
     return platform.processor() or platform.machine()
 
 
-def _probe(device):
+def _probe(device, profile=BASELINE):
     import torch
-    from .policy import make_network, positions
+    from .policy import checked_forward, make_network, positions
 
     if device == "cuda":
         if torch.version.cuda is None:
             raise RuntimeError("CPU-only PyTorch build")
         if not torch.cuda.is_available():
             raise RuntimeError("torch.cuda.is_available() returned false")
-    network = make_network(42, device)
+    network = make_network(42, device, profile)
     optimizer = torch.optim.Adam(network.parameters(), lr=0.0003)
     x = positions().to(device)
-    logits, values = network(x)
+    logits, values = checked_forward(network, x)
     loss = logits.square().mean() + values.square().mean()
     loss.backward()
     torch.nn.utils.clip_grad_norm_(network.parameters(), 0.5, error_if_nonfinite=True)
@@ -116,20 +154,23 @@ def _probe(device):
             "probeLoss": loss.item()}
 
 
-def select_device(requested):
+def select_device(requested, profile=BASELINE):
+    def probe(device):
+        return _probe(device) if profile == BASELINE else _probe(device, profile)
+
     if requested not in ("cpu", "auto", "cuda"):
         raise ValueError(f"device: {requested}")
     if requested == "cpu":
-        return _probe("cpu")
+        return probe("cpu")
     try:
-        return _probe("cuda")
+        return probe("cuda")
     except (RuntimeError, OSError, AssertionError) as error:
         if requested == "cuda":
             raise RuntimeError(f"device cuda: {error}") from error
-        return {**_probe("cpu"), "fallbackReason": f"CUDA unavailable: {error}"}
+        return {**probe("cpu"), "fallbackReason": f"CUDA unavailable: {error}"}
 
 
-def doctor(requested, directory):
+def doctor(requested, directory, profile=BASELINE):
     versions = _packages()
     java_info = _check_java()
     directory.mkdir(parents=True, exist_ok=True)
@@ -147,7 +188,7 @@ def doctor(requested, directory):
         import_module(exporter)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
-    selected = select_device(requested)
+    selected = select_device(requested, profile)
     wrapper = ROOT / "gradle/wrapper/gradle-wrapper.properties"
     gradle = re.search(r"gradle-([\d.]+)-bin.zip", wrapper.read_text(encoding="utf-8"))
     if not gradle:
@@ -156,12 +197,15 @@ def doctor(requested, directory):
                *ROOT.glob("*.gradle.kts"), *ROOT.glob("poker-engine-*/build.gradle.kts"),
                ROOT / "gradle/libs.versions.toml", wrapper, ROOT / "examples/p1/positions.tsv",
                *ROOT.glob("requirements/p1-*.txt")]
+    if profile == RANGE169:
+        sources.append(Path(__file__).with_name("ranges.html"))
+        selected["policyProfile"] = profile
     return {
         "requestedDevice": requested, **selected, "python": platform.python_version(),
         "os": platform.platform(), "architecture": platform.machine(), "libraries": versions,
         "java": java_info, "schemas": SCHEMAS, "protocol": "PB1",
         "gradle": gradle.group(1), "onnxOpset": OPSET, "cudaRuntime": torch.version.cuda,
-        "codeSha256": _digest(sources), "buildSha256": _digest(LIB.glob("*.jar")),
+        "codeSha256": _digest(sources), "buildSha256": _digest([*LIB.glob("*.jar"), *NATIVE.glob("*.dll")]),
         "determinism": {"torchThreads": torch.get_num_threads(),
                         "torchInteropThreads": torch.get_num_interop_threads(),
                         "deterministicAlgorithms": torch.are_deterministic_algorithms_enabled(),

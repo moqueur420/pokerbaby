@@ -63,7 +63,11 @@ public final class SimulationException extends RuntimeException {
         return code;
     }
 
-    String description() {
+    /**
+     * Describes a failure at the boundary of a simulation, including known PB1 coordinates.
+     * @return the cause and any affected unit, leg, hand, decision and actor
+     */
+    public String description() {
         var text = new StringBuilder(getMessage());
         if (unit != null) text.append(" unit=").append(unit);
         if (leg != null) text.append(" leg=").append(leg);

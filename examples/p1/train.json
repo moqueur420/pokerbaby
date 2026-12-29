@@ -17,7 +17,7 @@
   "ppo": "ppo-v1",
   "simulation": {
     "threads": 2,
-    "blockSize": 4,
+    "blockSize": 100,
     "maxTables": 16,
     "batchSize": 8,
     "collectMillis": 5,

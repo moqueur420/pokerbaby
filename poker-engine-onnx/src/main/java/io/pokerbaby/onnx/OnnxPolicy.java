@@ -83,19 +83,22 @@ public final class OnnxPolicy implements SinglePositionEvaluator, AutoCloseable 
         });
     }
 
-    private record Prediction(float[] logits, float value) {}
+    private record Predictions(float[][] logits, float[][] values) {}
 
-    private Prediction predict(float[] x) {
-        if (x.length != ModelInput.HU_FEATURE_COUNT) throw new IllegalArgumentException("Invalid x width");
-        try (var tensor = OnnxTensor.createTensor(ENV, FloatBuffer.wrap(x), new long[]{1, x.length});
+    private Predictions predict(float[] x, int rows) {
+        if (x.length != rows * ModelInput.HU_FEATURE_COUNT) throw new IllegalArgumentException("Invalid x width");
+        try (var tensor = OnnxTensor.createTensor(ENV, FloatBuffer.wrap(x), new long[]{rows, ModelInput.HU_FEATURE_COUNT});
              var result = session.run(Map.of("x", tensor))) {
-            var logits = ((float[][]) result.get("logits").orElseThrow().getValue())[0];
-            float value = ((float[][]) result.get("value").orElseThrow().getValue())[0][0];
-            for (float logit : logits) {
-                if (!Float.isFinite(logit)) throw new IllegalStateException("Non-finite logit");
+            var logits = (float[][]) result.get("logits").orElseThrow().getValue();
+            var values = (float[][]) result.get("value").orElseThrow().getValue();
+            // Metadata only declares the batch dimension dynamic. Check the actual result too.
+            if (logits.length != rows || logits[0].length != 8 || values.length != rows || values[0].length != 1) {
+                throw new IllegalStateException("Expected logits[" + rows + ",8] and value[" + rows + ",1]");
             }
-            if (!Float.isFinite(value)) throw new IllegalStateException("Non-finite value");
-            return new Prediction(logits, value);
+            for (float[] row : values) {
+                if (!Float.isFinite(row[0])) throw new IllegalStateException("Non-finite value");
+            }
+            return new Predictions(logits, values);
         } catch (OrtException ex) {
             throw new IllegalStateException("ONNX inference failed", ex);
         }
@@ -108,28 +111,76 @@ public final class OnnxPolicy implements SinglePositionEvaluator, AutoCloseable 
      * @param value expected return in big blinds
      */
     public void verify(float[] x, float[] logits, float value) {
-        var prediction = predict(x);
         if (logits.length != 8) throw new IllegalArgumentException("Invalid reference logits");
-        for (int i = 0; i < logits.length; i++) compare(prediction.logits[i], logits[i]);
-        compare(prediction.value, value);
+        for (float feature : x) {
+            if (!Float.isFinite(feature)) throw new IllegalArgumentException("Non-finite reference input");
+        }
+        var prediction = predict(x, 1);
+        for (int i = 0; i < logits.length; i++) compare(prediction.logits[0][i], logits[i]);
+        compare(prediction.values[0][0], value);
+    }
+
+    /**
+     * Exercise the physical dynamic batch dimension for offline parity checks only.
+     * Actual table decisions always use the single-row path.
+     * @param inputs independently prepared positions
+     * @param logits unmasked reference scores in the same order
+     * @param values reference returns
+     * @return the batch predictions for checking masks and action selection
+     */
+    public List<ModelOutput.Policy> verifyBatch(List<ModelInput> inputs, float[][] logits, float[] values) {
+        int rows = inputs.size();
+        if (rows == 0 || rows != logits.length || rows != values.length) {
+            throw new IllegalArgumentException("Invalid reference batch");
+        }
+        float[] x = new float[Math.multiplyExact(rows, ModelInput.HU_FEATURE_COUNT)];
+        for (int i = 0; i < rows; i++) {
+            if (!descriptor.equals(inputs.get(i).descriptor()) || logits[i].length != 8) {
+                throw new IllegalArgumentException("Incompatible reference row");
+            }
+            System.arraycopy(inputs.get(i).x(), 0, x, i * ModelInput.HU_FEATURE_COUNT, ModelInput.HU_FEATURE_COUNT);
+        }
+        var predictions = predict(x, rows);
+        var outputs = new ArrayList<ModelOutput.Policy>(rows);
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < 8; j++) compare(predictions.logits[i][j], logits[i][j]);
+            compare(predictions.values[i][0], values[i]);
+            outputs.add(output(inputs.get(i), predictions, i));
+        }
+        return List.copyOf(outputs);
     }
 
     private static void compare(float actual, float reference) {
-        if (!Float.isFinite(reference) || Math.abs((double) actual - reference) > 1e-5 + 1e-5 * Math.abs(reference)) {
+        if (!Float.isFinite(actual) || !Float.isFinite(reference)
+                || Math.abs((double) actual - reference) > 1e-5 + 1e-5 * Math.abs(reference)) {
             throw new IllegalArgumentException("ONNX prediction differs from PyTorch reference");
         }
     }
 
     @Override public ModelOutput.Policy evaluate(ModelInput input) {
         if (!descriptor.equals(input.descriptor())) throw new IllegalArgumentException("Unexpected model version");
-        var prediction = predict(input.x());
-        return new ModelOutput.Policy(input, descriptor, weights(prediction.logits, input.mask()),
-                OptionalDouble.of(prediction.value));
+        return output(input, predict(input.x(), 1), 0);
+    }
+
+    private ModelOutput.Policy output(ModelInput input, Predictions predictions, int row) {
+        return new ModelOutput.Policy(input, descriptor, weights(predictions.logits[row], input.mask()),
+                OptionalDouble.of(predictions.values[row][0]));
+    }
+
+    /**
+     * Evaluates one homogeneous group in request order using the reference N=1 path.
+     * @param inputs positions belonging to this frozen policy
+     * @return one prediction per input, retaining the original input objects
+     */
+    public List<ModelOutput.Policy> evaluateBatch(List<ModelInput> inputs) {
+        return inputs.stream().map(this::evaluate).toList();
     }
 
     static List<Double> weights(float[] logits, List<Boolean> mask) {
+        if (logits.length != 8 || mask.size() != 8) throw new IllegalArgumentException("Expected eight actions");
         double max = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < logits.length; i++) {
+            if (!Float.isFinite(logits[i])) throw new IllegalArgumentException("Non-finite logit at index " + i);
             if (mask.get(i)) max = Math.max(max, logits[i]);
         }
         if (!Double.isFinite(max)) throw new IllegalArgumentException("Empty or invalid action mask");
