@@ -5,7 +5,7 @@ from itertools import chain
 import os
 from pathlib import Path
 
-from . import plan, series
+from . import plan, registry, series
 from .plan import read_json
 from .runtime import file_sha
 
@@ -96,7 +96,7 @@ def inspect(root, run):
             "modelSha256": winner["modelSha256"], "selectionSha256": file_sha(root / "selection.json")}
 
 
-def _deals(settings, schedule):
+def deals(settings, schedule):
     deals = plan.reservations(settings)
     deals.update({fields["seed"]: name for _, name, fields in schedule})
     return deals
@@ -117,9 +117,10 @@ def reference(path, settings, schedule, source):
     original = read_json(source / "run.json")
     _check(original["config"]["planVersion"] == 1, source, "expected a P1.7 reference run")
     identity = inspect(source, original)
+    registry.check_reference(source, identity)
     old = original["plan"]
-    reserved = _deals(old, plan.series_configs(old))
-    for seed, name in _deals(settings, schedule).items():
+    reserved = deals(old, plan.series_configs(old))
+    for seed, name in deals(settings, schedule).items():
         if seed in reserved:
             raise ValueError(f"{name}: seed {seed} overlaps reference {reserved[seed]}")
     # Preserve portability when the two runs are moved together.

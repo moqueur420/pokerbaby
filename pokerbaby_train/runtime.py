@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from .plan import BASELINE, RANGE169
+from .plan import BASELINE, RANGE169, read_json
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "poker-engine-training" / "build"
@@ -24,6 +24,40 @@ SCHEMAS = {"observationVersion": "hu-features-v1", "actionVersion": "pot-grid-v1
 def file_sha(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def writable_directory(directory):
+    """Resolve the actual write target before mkdir, write probes or training locks."""
+    from . import registry
+
+    target = directory.resolve()
+    for protected in registry.protected_roots():
+        if directory.absolute().is_relative_to(protected) or target.is_relative_to(protected.resolve()):
+            raise ValueError(f"{directory}: protected archive")
+    # A copied or relocated release retains its identity even outside build/p1.
+    for folder in (target, *target.parents):
+        manifest = folder / "run.json"
+        if manifest.is_file():
+            run = read_json(manifest)
+            if not isinstance(run, dict) or not isinstance(run.get("experimentId"), str):
+                raise ValueError(f"{manifest}: missing experiment identity")
+            if run["experimentId"] in registry.protected_ids():
+                raise ValueError(f"{folder}: protected archive")
+    return target
+
+
+def project_revision(java_revision):
+    """Bind new plans to this checkout and reject a stale installed simulator."""
+    if not (ROOT / ".git").exists():
+        raise RuntimeError("Cannot identify the project revision. Use a Git checkout")
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT,
+                                           text=True, timeout=10).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Cannot identify the Git revision of this checkout") from error
+    if not re.fullmatch(r"[a-f0-9]{40}", revision) or revision != java_revision:
+        raise RuntimeError("Java revision differs from Git HEAD. Rebuild :poker-engine-training:installDist")
+    return revision
 
 
 def peak_memory():
@@ -171,6 +205,7 @@ def select_device(requested, profile=BASELINE):
 
 
 def doctor(requested, directory, profile=BASELINE):
+    directory = writable_directory(directory)
     versions = _packages()
     java_info = _check_java()
     directory.mkdir(parents=True, exist_ok=True)
@@ -196,6 +231,7 @@ def doctor(requested, directory, profile=BASELINE):
     sources = [*Path(__file__).parent.glob("*.py"), *ROOT.glob("poker-engine-*/src/main/java/**/*.java"),
                *ROOT.glob("*.gradle.kts"), *ROOT.glob("poker-engine-*/build.gradle.kts"),
                ROOT / "gradle/libs.versions.toml", wrapper, ROOT / "examples/p1/positions.tsv",
+               ROOT / "baseline/models.lock.json",
                *ROOT.glob("requirements/p1-*.txt")]
     if profile == RANGE169:
         sources.append(Path(__file__).with_name("ranges.html"))

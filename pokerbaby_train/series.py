@@ -75,6 +75,9 @@ def collect(path, task, resume, settings, run_ids, *, verify=False, replay=False
         write_json(file, task)
     started = perf_counter()
     saved = read_json(receipt) if committed else None
+    # A JSON null in an existing receipt must never switch verification to a new run.
+    if committed and not isinstance(saved, dict):
+        raise ValueError(f"{receipt}: expected a collection receipt")
     if saved is None:
         stats = json.loads(java("resume" if resume else "run", str(file)))
     fingerprint = _receipt(path, file, assignments)

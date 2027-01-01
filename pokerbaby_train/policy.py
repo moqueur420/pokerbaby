@@ -127,14 +127,19 @@ def tensor_sha(network):
 
 def export(network, directory):
     import onnx
+    from .runtime import writable_directory
 
+    directory = writable_directory(directory)
+    graph = directory / "model.onnx"
+    probes_file = directory / "probes.json"
+    if any(p.exists() or p.is_symlink() for p in (graph, probes_file)):
+        raise ValueError(f"{directory}: refusing to overwrite an existing graph or probes")
     frozen = make_network(0, "cpu", network.profile)
     frozen.load_state_dict(network.state_dict())
     frozen.eval()
     x = positions()
     probes = _probes(frozen)
-    (directory / "probes.json").write_text(json.dumps(probes, allow_nan=False), encoding="utf-8")
-    graph = directory / "model.onnx"
+    probes_file.write_text(json.dumps(probes, allow_nan=False), encoding="utf-8")
     torch.onnx.export(frozen, (x,), graph, input_names=["x"], output_names=["logits", "value"],
                       dynamo=True, dynamic_shapes={"x": {0: torch.export.Dim("N")}},
                       opset_version=OPSET, external_data=False, verbose=False)

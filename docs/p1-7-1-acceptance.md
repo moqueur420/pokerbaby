@@ -250,7 +250,8 @@ JAR один раз. В хеш сборки входят и JAR, и устано
 | Новая G0, ONNX | `bc6c53832a49eb740fcbaa4fab4e752370474dfcd7463f31de72d496ef992f33` |
 | G60, ONNX | `0560789539325fc31df6f5e616217b02765855db49939eef5157f3c6598c3d59` |
 | G60, тензоры | `37a403d57fc26661a485fbfcdb100248a63e441cbe5742cd66e98b83927a6fb4` |
-| G60, `checkpoint.json` | `813620b2248d2782e6c809106d490f4da31a444069cff3a0d9317f4effd78531` |
+| G60, `checkpoint.json` | `fd1e91923fa82e1d504e5c9108fcfb59aca5d068d834b8216286ed7acb5d8a9c` |
+| G100, `checkpoint.json` | `813620b2248d2782e6c809106d490f4da31a444069cff3a0d9317f4effd78531` |
 | `selection.json` | `a17bf1f49a471fad35f54be38ff002cf34f8c968dfe0566958d70c2b5860a193` |
 | `candidate.json` | `4b88bccbf571e1ffc6fd08e8dddee0c6a8acf34f2d14738ceccb5b4c36934582` |
 | `diagnostics/checks.json` | `2b30bbbcef5fb34010cea2ba9bd34da07eeb397a1b6c903a2fac788aa33ba988` |
@@ -259,6 +260,11 @@ JAR один раз. В хеш сборки входят и JAR, и устано
 | `metrics.ndjson` | `fce3f72a7e431be00d6cb0ba355c0268948d71c52df9215e1f8c8ac4f86c7cca` |
 | Архив `smoke.zip` | `9c2ee2c94167dfa45cc15dce0a47ed9a446ac22a643dcd5063d08bb0c4e3f4df` |
 | Архив `train.zip` | `b48d9a874d1790ba9347e142628c6dcfdfb6c032fc3f7539462a4391b2205b92` |
+
+При сверке B01 уточнена подпись хеша `813620…`. Поле `checkpointSha256`
+в `candidate.json` и `current.json` подтверждает конец цепочки G100.
+Победитель отбора указан в `candidate.json` как G60. Хеш его собственной
+контрольной точки хранится также в `previousCheckpointSha256` поколения G61.
 
 После упаковки для каждого файла сверены путь и SHA-256 содержимого
 в ZIP и на диске. Объём `smoke.zip` составил 4 722 173 байта при 169 файлах,
@@ -295,6 +301,7 @@ foreach ($item in $archives) {
 
 ```powershell
 python tests/p1/verify_range_run.py --smoke build/p1/range169-smoke --run build/p1/range169-01
+python -m pokerbaby_train verify-baseline
 ```
 
 После распаковки итоговые файлы находятся в `build/p1/range169-01/`.

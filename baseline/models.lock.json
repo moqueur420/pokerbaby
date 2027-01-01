@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "sourceRevision": "aa923e06311f61230aed3d3869924d814a27e874",
+  "release": "v.1.7.1",
+  "smoke": {
+    "directory": "range169-smoke",
+    "experimentId": "98fa627d-2b81-49b1-9b19-c3846da5b5bd",
+    "runSha256": "b93c76d994ff19aae290a029539ddd2c791178d43f7b133b5c3ef165083f794c"
+  },
+  "runs": [
+    {
+      "directory": "run01",
+      "experimentId": "a5a415f5-eee0-45d4-a88f-50b63e35f539",
+      "policyProfile": "baseline-v1",
+      "trainingRevision": "d4419c254f13ffd15a23af553be53c33e0109a11",
+      "runSha256": "737a7c3f157793bf8f698af3b5ca6a1bc447fd7e67098ebcd8015314f17a1360",
+      "tipCheckpointSha256": "b63dc04820992990be7703b2c76c6a53bacb1cfbedfbabce5cf75ee2cb62db23",
+      "metricsSha256": "7c339070f49ad6e661b4f60be66579d7b0899750cdda7cf55bcd53a336c5fdc7",
+      "selectionSha256": "d3bc990a40de49d13e15e447692a4f7149bfac893a84fdb7e2e0b444a2bf4bd2",
+      "candidateGeneration": 40,
+      "reservedSeeds": {
+        "finalSeed": "4991888480133616997"
+      },
+      "models": [
+        {
+          "generation": 0,
+          "modelSha256": "d6e204861fade2d6fc11ec1f63eb4185025128052b1d500fa4552805532b5548",
+          "probesSha256": "2b07e4b180645c1f134986456742b6201ff5d8ee15e38375cd605feb23ab0acf",
+          "tensorSha256": "b0cf10e298321943e1d2bad71ea2079209a6571e953717647dddae8e437666b9",
+          "checkpointSha256": "30253348c5708fea537f3a7045b6cf937cfa6d3cb95be64cdd66fe8576221387"
+        },
+        {
+          "generation": 40,
+          "modelSha256": "3182144cccbd1c9ab15ce97f917bb8b1691333dc4cb2681b7b7cdd0ec40be701",
+          "probesSha256": "cec1874b1015d9b5bdb08df33f2a59ce46c1a309966cb7c7583f0782b1c192a4",
+          "tensorSha256": "26f5d4488493f74e618d0150e11b0d752db90a8022b123bd2e142785893d252e",
+          "checkpointSha256": "754347977f9b229d31ff1ecd08e7405d74c9fda14081506a596121ee9ee5721f"
+        },
+        {
+          "generation": 60,
+          "modelSha256": "6e7493d2fe4e705966a822ab2ab2cc622c290c3ba2cce2b86a5b674c5f4c437b",
+          "probesSha256": "f1c8cfc90662042c5fbe34dffd070b99f5a14e2c9d08291259b28818b56e0fc1",
+          "tensorSha256": "41b25f103efc555dbec01a5a99b565fd50c948d4e3d3b68670b27fd6212a5959",
+          "checkpointSha256": "35cf40d3f34231bb152bcafdec843bb1fdaf98795197fd6256113b568bba27a8"
+        }
+      ]
+    },
+    {
+      "directory": "range169-01",
+      "experimentId": "ec7e48bf-c47e-455e-9ce4-e963321931a5",
+      "policyProfile": "range169-v1",
+      "trainingRevision": "d4419c254f13ffd15a23af553be53c33e0109a11",
+      "runSha256": "a8e57f653fea8de619e3d326dda82ae964ab17784c92898bd445d58786d2713e",
+      "tipCheckpointSha256": "813620b2248d2782e6c809106d490f4da31a444069cff3a0d9317f4effd78531",
+      "metricsSha256": "fce3f72a7e431be00d6cb0ba355c0268948d71c52df9215e1f8c8ac4f86c7cca",
+      "selectionSha256": "a17bf1f49a471fad35f54be38ff002cf34f8c968dfe0566958d70c2b5860a193",
+      "candidateGeneration": 60,
+      "candidateSha256": "4b88bccbf571e1ffc6fd08e8dddee0c6a8acf34f2d14738ceccb5b4c36934582",
+      "reservedSeeds": {
+        "comparisonSeed": "-790644798132117291",
+        "finalSeed": "8224881525523505894"
+      },
+      "models": [
+        {
+          "generation": 0,
+          "modelSha256": "bc6c53832a49eb740fcbaa4fab4e752370474dfcd7463f31de72d496ef992f33",
+          "probesSha256": "dc93b9328217b852b8c329abdbe9e8d6d9834a51d6290e47dc525eb6a459302f",
+          "tensorSha256": "98cbfcf946200673a066537ec1299874561dfc8737d171ea7a96f10b61565751",
+          "checkpointSha256": "97a8545e3eca04a0381f990e7ab4f841af9674d7af5bcf29d90f2ef9b32ed533"
+        },
+        {
+          "generation": 40,
+          "modelSha256": "d60facc25f03669878621be7756f810f7d4fcf37db0f2fd8505ff9b8e0d3171f",
+          "probesSha256": "7a2c461a08cd9cef993de0b93857f990f53acfc5a05182565ed6c86fa943bb16",
+          "tensorSha256": "cc7fc1f72a969e89667bfb2f767918b45ed5e3e0c79834417e2273818f169eb2",
+          "checkpointSha256": "9f266f63acb0ac9d8e188a850158e9a39bce286757ce93a01702d788078f75c9"
+        },
+        {
+          "generation": 60,
+          "modelSha256": "0560789539325fc31df6f5e616217b02765855db49939eef5157f3c6598c3d59",
+          "probesSha256": "4dafb25a626f8dd646943e10765d4bed095dcda264d9b4e54e3e93440fef0d08",
+          "tensorSha256": "37a403d57fc26661a485fbfcdb100248a63e441cbe5742cd66e98b83927a6fb4",
+          "checkpointSha256": "fd1e91923fa82e1d504e5c9108fcfb59aca5d068d834b8216286ed7acb5d8a9c"
+        }
+      ]
+    }
+  ]
+}

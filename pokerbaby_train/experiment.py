@@ -6,17 +6,18 @@ import shutil
 from time import perf_counter
 import uuid
 
-from . import competition, plan, selection, series
+from . import competition, plan, registry, selection, series
 from .checkpoints import Archive, generators, metric_line, write_json
 from .plan import read_json
-from .runtime import doctor, file_sha, peak_memory
+from .runtime import doctor, file_sha, peak_memory, project_revision, writable_directory
 
 
 def _prepare(path, config, expanded, schedule, controls, environment, reference):
+    revision = project_revision(environment["java"]["revision"])
     (path / "configs").mkdir()
     for _, name, fields in chain(schedule, controls):
         write_json(path / "configs" / f"{name}.json", fields)
-    run = {"experimentId": str(uuid.uuid4()), "config": config, "plan": expanded,
+    run = {"experimentId": str(uuid.uuid4()), "gitRevision": revision, "config": config, "plan": expanded,
            "environment": environment, "series": series.layout(schedule),
            "selection": series.layout(controls, selection=True)}
     if reference:
@@ -132,6 +133,8 @@ def _train(path, run, resume):
 
 
 def execute(command, path, config_file=None, *, reference_run=None):
+    reported_path = str(path / "run.json")
+    path = writable_directory(path)
     resume = command == "resume"
     if resume:
         run = read_json(path / "run.json")
@@ -148,11 +151,19 @@ def execute(command, path, config_file=None, *, reference_run=None):
     reference = competition.reference(path, expanded, schedule, reference_run)
     if resume and reference != run.get("reference"):
         raise ValueError("run.json: reference identity or deal registry changed")
+    if not resume or "gitRevision" in run:
+        registry.check_seeds(expanded, schedule)
     from filelock import FileLock, Timeout
 
+    lock = path / ".training.lock"
+    if resume:
+        # FileLock truncates its target. A restored run must own it and its output directories.
+        outputs = (lock, path / "generations", path / "series", path / "selection", path / "diagnostics")
+        if any(p.is_symlink() or p.is_junction() for p in outputs) or (lock.exists() and lock.stat().st_nlink > 1):
+            raise ValueError(f"{path}: linked training lock or output directory")
     path.mkdir(parents=True, exist_ok=True)
     try:
-        with FileLock(path / ".training.lock", timeout=0):
+        with FileLock(lock, timeout=0):
             if not resume and any(p.name != ".training.lock" for p in path.iterdir()):
                 raise ValueError("out: directory is occupied")
             if reference and not (path / "current.json").exists():
@@ -162,10 +173,15 @@ def execute(command, path, config_file=None, *, reference_run=None):
                 if run != read_json(path / "run.json"):
                     raise ValueError("run.json changed while acquiring the lock")
                 _verify(path, run, expanded, schedule, controls, environment)
+                # After the exact codeSha256 check this is necessarily a plan from this trainer.
+                if "gitRevision" not in run:
+                    raise ValueError("run.json: gitRevision missing. Resume older plans from their original revision")
+                if run["gitRevision"] != project_revision(environment["java"]["revision"]):
+                    raise ValueError("run.json: gitRevision changed")
             else:
                 run = _prepare(path, config, expanded, schedule, controls, environment, reference)
             result = {"experimentId": run["experimentId"], "device": environment["device"],
-                      "series": len(schedule), "run": str(path / "run.json")}
+                      "series": len(schedule), "run": reported_path}
             if "fallbackReason" in environment:
                 result["fallbackReason"] = environment["fallbackReason"]
             if command == "plan":

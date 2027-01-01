@@ -1,5 +1,6 @@
 """ПЛ-01–03. Real process stops, a single writer and atomic publication."""
 
+from contextlib import ExitStack
 import csv
 import errno
 import json
@@ -15,7 +16,7 @@ from unittest.mock import patch
 from filelock import FileLock
 import torch
 
-from pokerbaby_train import plan, selection
+from pokerbaby_train import competition, history, plan, selection
 from pokerbaby_train.experiment import execute
 from pokerbaby_train.plan import read_json
 from pokerbaby_train.runtime import ROOT, file_sha
@@ -196,11 +197,52 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(self.reference["tensorSha256"], result["tensorSha256"])
         self.assertEqual(metrics(self.clean), metrics(path))
 
+    def assert_history(self, path):
+        run = read_json(path / "run.json")
+        competition.inspect(path, run)
+
+        def snapshot():
+            return {f: (f.stat().st_mtime_ns, file_sha(f)) for f in path.rglob("*") if f.is_file()}
+
+        def reject(files, change, reason):
+            with ExitStack() as edits:
+                for file in files:
+                    original = file.read_bytes()
+                    edits.callback(file.write_bytes, original)
+                    file.write_bytes(change(original))
+                with self.assertRaisesRegex(ValueError, reason):
+                    history.verify(path, run)
+
+        def shift_payouts(data):
+            # Keep each row zero-sum and preserve the score against this opponent.
+            rows = data.splitlines()
+            for i, delta in ((1, 1), (2, -1)):
+                prefix, a, b = rows[i].rsplit(b",", 2)
+                rows[i] = prefix + f",{int(a) + delta},{int(b) - delta}".encode()
+            return b"\n".join(rows)
+
+        saved = snapshot()
+        with patch("pokerbaby_train.series.java", side_effect=AssertionError), \
+                patch("pokerbaby_train.checkpoints.Archive.restore", side_effect=AssertionError), \
+                patch("torch.optim.Adam", side_effect=AssertionError):
+            self.assertEqual({"trainingHands": 160, "selectionHands": 60, "inputHashesRechecked": 2,
+                              "series": 28}, history.verify(path, run))
+            self.assertEqual(saved, snapshot())
+            # Matching forged copies must still disagree with the actual decisions in PB1.
+            point = path / "generations/G1/checkpoint.json"
+            digest = read_json(point)["metrics"]["inputSha256"].encode()
+            reject([point, path / "metrics.ndjson"], lambda data: data.replace(digest, b"0" * 64), "inputSha256")
+            block = path / run["series"][0][0]["directory"] / "blocks/0/experience.ndjson"
+            reject([block], lambda data: data + b"!", "integrity check failed for experience.ndjson")
+            reject([path / "selection/G0/pairs.csv"], shift_payouts, "sealed payouts")
+
     def test_paired_selection_is_separate_and_never_used_for_ppo(self):
         path = self.root / "selection"
         source = self.root / "with-selection.json"
-        write(source, {**read_json(self.source), "evaluation": "paired-v1"})
-        expanded = plan._evaluation("paired-v1", "42")
+        # Keep the smoke training streams but leave the original P1.8 final seed reserved.
+        evaluation = {"profile": "paired-v1", "finalSeed": "101"}
+        write(source, {**read_json(self.source), "evaluation": evaluation})
+        expanded = plan._evaluation(evaluation, "42")
         # Compress only the control budget. The PPO experience must match the clean run exactly.
         with patch("pokerbaby_train.plan._evaluation", return_value={
                 **expanded, "everyIterations": 1, "selectionPairsPerBot": 2}):
@@ -233,6 +275,7 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual(selection.best(scores)["generation"], result["candidate"]["generation"])
             self.assertEqual(1, selection.best([{"netA": 10, "generation": 0}, {"netA": 2, "generation": 2},
                                                 {"netA": 2, "generation": 1}])["generation"])
+            self.assert_history(path)
             with (path / "selection/G0/pairs.csv").open("ab") as out:
                 out.write(b"!")
             with self.assertRaisesRegex(ValueError, "selection checksum"):
@@ -250,7 +293,9 @@ class RangeRecoveryTest(RecoveryTest):
         path, reference = self.root / "selection", self.root / "original"
         config = {**read_json(self.source), "evaluation": "paired-v1"}
         write(source, config)
-        old = {**config, "planVersion": 1, "seed": "42"}
+        # This synthetic reference must not reserve the historical P1.8 final seed.
+        old = {**config, "planVersion": 1, "seed": "42",
+               "evaluation": {"profile": "paired-v1", "finalSeed": "102"}}
         del old["policyProfile"]
         write(ref_config, old)
         evaluate = plan._evaluation
@@ -310,6 +355,7 @@ class RangeRecoveryTest(RecoveryTest):
             self.assertEqual(mtimes, {name: (path / name).stat().st_mtime_ns for name in sealed["artifacts"]})
             self.assertEqual(hashes, {p: (p.stat().st_mtime_ns, file_sha(p)) for p in hashes})
             self.assertEqual(saved, snapshot(reference))
+            self.assert_history(path)
             with (path / "diagnostics/G0/ranges.json").open("ab") as out:
                 out.write(b"!")
             with self.assertRaisesRegex(ValueError, "artifact checksum"):

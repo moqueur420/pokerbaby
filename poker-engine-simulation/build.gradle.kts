@@ -8,15 +8,8 @@ plugins {
 
 description = "Reproducible heads-up simulations and PB1 command line"
 
-// Compile exactly the core fixture, in a separate test-only source set. Keep the
-// generator and its package-private nested type out of the application distribution.
 val frozenSource = "io/pokerbaby/engine/SeededHands.java"
 val frozenRoot = rootProject.file("poker-engine-core/src/test/java")
-val seededHands = sourceSets.create("seededHands") {
-    java.srcDir(frozenRoot)
-    java.include(frozenSource)
-    compileClasspath += sourceSets.main.get().compileClasspath
-}
 
 val verifySeededHands = tasks.register("verifySeededHands") {
     val generator = frozenRoot.resolve(frozenSource)
@@ -28,7 +21,19 @@ val verifySeededHands = tasks.register("verifySeededHands") {
         }
     }
 }
-tasks.named(seededHands.compileJavaTaskName) { dependsOn(verifySeededHands) }
+
+// IDEs can import the entire core test directory even when Gradle filters it.
+// Give the test-only source set its own directory containing just the verified fixture.
+val prepareSeededHands = tasks.register<Sync>("prepareSeededHands") {
+    dependsOn(verifySeededHands)
+    from(frozenRoot) { include(frozenSource) }
+    into(layout.buildDirectory.dir("generated/sources/seededHands/java"))
+}
+
+val seededHands = sourceSets.create("seededHands") {
+    java.srcDir(prepareSeededHands)
+    compileClasspath += sourceSets.main.get().compileClasspath
+}
 
 dependencies {
     testImplementation(seededHands.output)
